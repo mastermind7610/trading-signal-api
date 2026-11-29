@@ -235,7 +235,7 @@ az containerapp logs show --name trading-simms --resource-group trading-simms-rg
 
 ## Deployment
 
-Version 1.2.1 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version. The interactive docs are public:
+Version 1.3.0 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version. The interactive docs are public:
 
 **https://trading-simms.livelyflower-a997e4bc.canadacentral.azurecontainerapps.io/docs**
 
