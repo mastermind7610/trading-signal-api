@@ -1,4 +1,3 @@
-import json
 import logging
 import math
 from typing import Any
@@ -140,11 +139,8 @@ def _log_signal_decision(
         "reason": reason,
     }
 
-    logger.info(
-        "trading_signal_generated %s",
-        json.dumps(payload),
-        extra=payload,
-    )
+    # The fields go out as JSON fields of their own (services/logging_config.py).
+    logger.info("trading_signal_generated", extra=payload)
 
 
 def _hold_response(

@@ -14,6 +14,7 @@ from routes.ledger import router as ledger_router
 from routes.signal import router as signal_router
 from schemas.common import HealthResponse
 from services.data import MarketDataUnavailableError, NoPriceDataError
+from services.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,11 @@ OPENAPI_TAGS = [
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # First, so that everything below and every request logs as JSON. Done at
+    # startup rather than on import: the tests import the app without starting
+    # it and leave logging alone.
+    configure_logging()
+
     # Requests are refused without a configured key (see routes/auth.py); say so
     # once at startup rather than leaving it to be discovered from 503s.
     if not configured_api_keys():
