@@ -50,6 +50,8 @@ def test_post_backtest_success(monkeypatch):
     # than a positive strategy return (see tests/test_backtest.py).
     assert math.isfinite(body["cumulative_strategy_return"])
     assert math.isfinite(body["sharpe_ratio"])
+    # The fake prices carry no dates, so they are annualized as weekday bars.
+    assert body["periods_per_year"] == 252
     assert body["max_drawdown"] <= 0
     assert 0 <= body["average_exposure"] <= 0.1
 
@@ -92,7 +94,9 @@ def test_post_backtest_passes_period_and_trading_cost(monkeypatch):
 
     def fake_run_backtest(symbol, data, trading_cost_pct):
         seen["trading_cost_pct"] = trading_cost_pct
-        return backtest_service._empty_result(symbol.upper())
+        return backtest_service._empty_result(
+            symbol.upper(), backtest_service.TRADING_DAYS_PER_YEAR
+        )
 
     monkeypatch.setattr(backtest_route, "get_price_data", fake_get_price_data)
     monkeypatch.setattr(backtest_route, "run_backtest", fake_run_backtest)

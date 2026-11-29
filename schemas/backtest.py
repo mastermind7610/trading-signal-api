@@ -40,6 +40,7 @@ class BacktestResponse(BaseModel):
                     "cumulative_strategy_return": 0.0029,
                     "buy_and_hold_return": 1.0677,
                     "sharpe_ratio": 0.102,
+                    "periods_per_year": 252,
                     "max_drawdown": -0.008,
                     "trades": 177,
                     "total_trading_costs": 0.007587,
@@ -57,7 +58,15 @@ class BacktestResponse(BaseModel):
     buy_and_hold_return: float = Field(
         description="Return from holding the symbol over the same days."
     )
-    sharpe_ratio: float = Field(description="Annualized, risk-free rate 0; 0.0 when undefined.")
+    sharpe_ratio: float = Field(
+        description="Annualized over `periods_per_year`, risk-free rate 0; 0.0 when undefined."
+    )
+    periods_per_year: int = Field(
+        description=(
+            "Daily bars per year the Sharpe ratio is annualized with: 365 for a "
+            "symbol that trades every day (crypto), 252 otherwise."
+        )
+    )
     max_drawdown: float = Field(description="Largest peak-to-trough fall, as a negative decimal.")
     trades: int = Field(description="Days the position size changed.")
     total_trading_costs: float = Field(description="Sum of costs, as a fraction of the portfolio.")

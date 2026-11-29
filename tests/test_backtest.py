@@ -5,7 +5,12 @@ import pandas as pd
 import pytest
 
 from services import backtest as backtest_service
-from services.backtest import run_backtest
+from services.backtest import (
+    CALENDAR_DAYS_PER_YEAR,
+    TRADING_DAYS_PER_YEAR,
+    periods_per_year,
+    run_backtest,
+)
 from services.features import build_features
 from services.signal import REQUIRED_FEATURE_COLUMNS
 
@@ -155,6 +160,7 @@ def test_run_backtest_counts_hold_signals_for_flat_prices():
         "cumulative_strategy_return": 0.0,
         "buy_and_hold_return": 0.0,
         "sharpe_ratio": 0.0,
+        "periods_per_year": 252,
         "max_drawdown": 0.0,
         "trades": 0,
         "total_trading_costs": 0.0,
@@ -185,6 +191,7 @@ def test_run_backtest_handles_insufficient_data():
         "cumulative_strategy_return": 0.0,
         "buy_and_hold_return": 0.0,
         "sharpe_ratio": 0.0,
+        "periods_per_year": 252,
         "max_drawdown": 0.0,
         "trades": 0,
         "total_trading_costs": 0.0,
@@ -258,3 +265,62 @@ def test_run_backtest_reports_max_drawdown(monkeypatch):
 
     assert result["max_drawdown"] == pytest.approx(-0.05)
     assert result["cumulative_strategy_return"] == pytest.approx(0.95 * 1.1 - 1, abs=1e-4)
+
+
+# Annualization: 252 bars a year for a weekday market, 365 for one open every day.
+
+
+def test_periods_per_year_is_252_for_weekday_bars():
+    assert periods_per_year(pd.bdate_range("2026-01-05", periods=260)) == TRADING_DAYS_PER_YEAR
+
+
+def test_periods_per_year_is_365_for_bars_on_every_day():
+    every_day = pd.date_range("2026-01-01", periods=365, freq="D", tz="UTC")
+
+    assert periods_per_year(every_day) == CALENDAR_DAYS_PER_YEAR
+
+
+@pytest.mark.parametrize(
+    "index", [pd.RangeIndex(10), pd.DatetimeIndex([])], ids=["undated", "empty"]
+)
+def test_periods_per_year_is_252_without_dates(index):
+    assert periods_per_year(index) == TRADING_DAYS_PER_YEAR
+
+
+@pytest.mark.parametrize(("weekend_bars", "expected"), [(19, 252), (20, 365)])
+def test_trading_every_day_starts_at_a_fifth_of_bars_on_weekends(weekend_bars, expected):
+    days = pd.date_range("2026-01-01", periods=400, freq="D")
+    weekend = days[days.dayofweek >= 5][:weekend_bars]
+    weekdays = days[days.dayofweek < 5][: 100 - weekend_bars]
+
+    assert periods_per_year(weekend.append(weekdays).sort_values()) == expected
+
+
+def test_a_stray_weekend_bar_does_not_make_a_market_open_every_day():
+    weekdays = pd.bdate_range("2026-01-05", periods=250)
+    saturday = pd.DatetimeIndex(["2026-12-26"])
+
+    assert periods_per_year(weekdays.append(saturday)) == TRADING_DAYS_PER_YEAR
+
+
+def test_a_market_open_every_day_annualizes_its_sharpe_over_365_days():
+    # The same bars, dated on weekdays only and on every day: everything but
+    # the Sharpe ratio's annualization must come out the same.
+    closes = _random_walk()
+    weekdays = _price_data(closes).set_axis(pd.bdate_range("2024-01-01", periods=len(closes)))
+    every_day = _price_data(closes).set_axis(
+        pd.date_range("2024-01-01", periods=len(closes), freq="D", tz="UTC")
+    )
+
+    stock = run_backtest("btc-usd", weekdays)
+    crypto = run_backtest("btc-usd", every_day)
+
+    assert (stock["periods_per_year"], crypto["periods_per_year"]) == (252, 365)
+    assert stock["sharpe_ratio"] != 0.0
+    assert crypto["sharpe_ratio"] == pytest.approx(
+        stock["sharpe_ratio"] * (365 / 252) ** 0.5, abs=2e-4
+    )
+    assert {key for key in stock if stock[key] != crypto[key]} == {
+        "sharpe_ratio",
+        "periods_per_year",
+    }
