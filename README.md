@@ -33,6 +33,7 @@ services/
     decisions.py         — converts a signal + confidence into a position-sizing decision
     explanations.py      — turns the numbers a signal was decided on into a plain-English explanation
     backtest.py          — walk-forward, long-only backtest with next-day fills and trading costs
+    logging_config.py    — log output for the API and the daily run: one JSON object per line on stderr
 pipeline/
     ledger.py            — one day of paper-trading accounting, by the backtest's rules (no I/O)
     repository.py        — where the ledger is kept: the storage interface and an in-memory implementation
@@ -56,6 +57,7 @@ tests/
     test_repository_contract.py — what any ledger store must do; also run against MongoDB when MONGODB_URI is set
     test_mongo_repository.py — MongoDB documents, connection string and driver failures (no database)
     test_cli.py          — the daily run's command line (no live data, no database)
+    test_logging_config.py — JSON log lines: fields, exceptions, LOG_LEVEL, and that both entry points switch them on
     ledger_samples.py    — sample prices and ledger entries shared by the ledger tests
     conftest.py          — switches the API key check off for every other test
 scripts/
@@ -114,7 +116,7 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-All 292 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
+All 304 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
 
 The 10 skipped tests check the ledger's MongoDB storage against a real database, so they run only when `MONGODB_URI` is set: see [Testing the MongoDB storage](#testing-the-mongodb-storage).
 
@@ -209,9 +211,31 @@ docker run --rm -e MONGODB_URI="<connection-string>" trading-simms python -m pip
 
 ---
 
+## Logging
+
+The API and the daily run write their log lines to stderr as JSON, one object per line:
+
+```json
+{"time": "2026-11-27T09:56:58.489+00:00", "level": "WARNING", "logger": "services.data", "message": "market_data_unavailable", "symbol": "AAPL", "period": "6mo", "error": "timed out"}
+```
+
+Every line starts with `time` (UTC), `level`, `logger` and `message`, followed by the fields the code attached to the event, and by `exception` when one was raised. Each `/signal` decision, and each day the daily run records, is logged as `trading_signal_generated` with the symbol, latest close, both moving averages, volatility, signal, confidence and reason code. A failed Yahoo Finance request is logged as `market_data_unavailable` with the symbol, period and error, and a failed database call as `ledger_storage_unavailable`. uvicorn's own startup and access lines keep uvicorn's text format.
+
+`LOG_LEVEL` sets the threshold: `DEBUG`, `INFO` (the default), `WARNING` or `ERROR`. An unknown value falls back to `INFO` and logs a warning saying so.
+
+The daily run's report, one line per recorded day, still goes to stdout as plain text; only log lines are JSON. Logging is switched on when the server or the command starts, not on import, so tests that import the app without starting it leave logging alone.
+
+On Azure, follow the API's log with:
+
+```bash
+az containerapp logs show --name trading-simms --resource-group trading-simms-rg --follow
+```
+
+---
+
 ## Deployment
 
-Version 1.2.0 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version. The interactive docs are public:
+Version 1.2.1 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version. The interactive docs are public:
 
 **https://trading-simms.livelyflower-a997e4bc.canadacentral.azurecontainerapps.io/docs**
 
