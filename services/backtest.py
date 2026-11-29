@@ -6,8 +6,14 @@ from services.signal import REQUIRED_FEATURE_COLUMNS, generate_signal_from_featu
 
 SIGNALS = ("BUY", "SELL", "HOLD")
 
-# Trading days per year, used to annualize the Sharpe ratio.
+# Daily bars per year, used to annualize the Sharpe ratio: 252 for a market
+# that trades on weekdays only, 365 for one that trades every day (crypto).
 TRADING_DAYS_PER_YEAR = 252
+CALENDAR_DAYS_PER_YEAR = 365
+# A price table counts as trading every day when at least this share of its
+# bars is dated on a Saturday or Sunday. A market open every day has 2 in 7
+# (about 29%); stocks, indices, futures and FX on Yahoo Finance have none.
+EVERY_DAY_WEEKEND_SHARE = 0.2
 # Risk-free rate assumed when computing the Sharpe ratio.
 RISK_FREE_RATE = 0.0
 # Default cost of trading (commission plus slippage), as a fraction of the
@@ -15,10 +21,29 @@ RISK_FREE_RATE = 0.0
 DEFAULT_TRADING_COST_PCT = 0.001
 
 
-def _annualized_sharpe(returns: pd.Series) -> float:
+def periods_per_year(index: pd.Index) -> int:
+    """Daily bars per year for a price table with this index.
+
+    CALENDAR_DAYS_PER_YEAR when the dates show a market that trades every
+    day, TRADING_DAYS_PER_YEAR otherwise, including for an undated or empty
+    table. Judged from the share of weekend bars, so a stray weekend-dated
+    bar in a weekday series does not count as trading every day.
+    """
+    if not isinstance(index, pd.DatetimeIndex) or index.empty:
+        return TRADING_DAYS_PER_YEAR
+
+    weekend_share = (index.dayofweek >= 5).mean()
+    if weekend_share >= EVERY_DAY_WEEKEND_SHARE:
+        return CALENDAR_DAYS_PER_YEAR
+    return TRADING_DAYS_PER_YEAR
+
+
+def _annualized_sharpe(returns: pd.Series, per_year: int = TRADING_DAYS_PER_YEAR) -> float:
     """Annualized Sharpe ratio of daily returns, assuming a 0.0 risk-free rate.
 
-    Returns 0.0 when the ratio is undefined (too few points or zero variance).
+    `per_year` is the number of daily returns in a year, as periods_per_year()
+    gives it. Returns 0.0 when the ratio is undefined (too few points or zero
+    variance).
     """
     excess_returns = returns - RISK_FREE_RATE
     std = excess_returns.std()
@@ -26,7 +51,7 @@ def _annualized_sharpe(returns: pd.Series) -> float:
     if len(excess_returns) < 2 or pd.isna(std) or std == 0:
         return 0.0
 
-    sharpe = (excess_returns.mean() / std) * (TRADING_DAYS_PER_YEAR ** 0.5)
+    sharpe = (excess_returns.mean() / std) * (per_year ** 0.5)
     return float(round(sharpe, 4))
 
 
@@ -38,7 +63,7 @@ def _max_drawdown(returns: pd.Series) -> float:
     return float(round((equity / peak - 1).min(), 4))
 
 
-def _empty_result(symbol: str) -> dict:
+def _empty_result(symbol: str, per_year: int) -> dict:
     return {
         "symbol": symbol,
         "buy_signals": 0,
@@ -47,6 +72,7 @@ def _empty_result(symbol: str) -> dict:
         "cumulative_strategy_return": 0.0,
         "buy_and_hold_return": 0.0,
         "sharpe_ratio": 0.0,
+        "periods_per_year": per_year,
         "max_drawdown": 0.0,
         "trades": 0,
         "total_trading_costs": 0.0,
@@ -75,9 +101,10 @@ def run_backtest(
         raise ValueError("trading_cost_pct cannot be negative.")
 
     clean_prices = price_data.dropna(subset=["Open", "Close"]).copy()
+    per_year = periods_per_year(clean_prices.index)
 
     if len(clean_prices) < 2:
-        return _empty_result(cleaned_symbol)
+        return _empty_result(cleaned_symbol, per_year)
 
     features = build_features(clean_prices)
 
@@ -88,7 +115,7 @@ def run_backtest(
     start = int(tradeable_rows.argmax()) if tradeable_rows.any() else len(features)
 
     if start >= len(features) - 1:
-        return _empty_result(cleaned_symbol)
+        return _empty_result(cleaned_symbol, per_year)
 
     opens = clean_prices["Open"].to_numpy()
     closes = clean_prices["Close"].to_numpy()
@@ -140,7 +167,8 @@ def run_backtest(
         "hold_signals": signal_counts["HOLD"],
         "cumulative_strategy_return": float(round(cumulative_strategy_return, 4)),
         "buy_and_hold_return": float(round(buy_and_hold_return, 4)),
-        "sharpe_ratio": _annualized_sharpe(returns),
+        "sharpe_ratio": _annualized_sharpe(returns, per_year),
+        "periods_per_year": per_year,
         "max_drawdown": _max_drawdown(returns),
         "trades": trades,
         # Costs are tiny at 0-10% position sizes, so keep more decimals.

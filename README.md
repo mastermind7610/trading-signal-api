@@ -116,7 +116,7 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-All 304 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
+All 312 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
 
 The 10 skipped tests check the ledger's MongoDB storage against a real database, so they run only when `MONGODB_URI` is set: see [Testing the MongoDB storage](#testing-the-mongodb-storage).
 
@@ -314,13 +314,14 @@ Start the server, then open `http://127.0.0.1:8000/docs` in your browser. The do
      "cumulative_strategy_return": 0.0029,
      "buy_and_hold_return": 1.0677,
      "sharpe_ratio": 0.102,
+     "periods_per_year": 252,
      "max_drawdown": -0.008,
      "trades": 177,
      "total_trading_costs": 0.007587,
      "average_exposure": 0.0088
    }
    ```
-   Returns are expressed as decimals (0.10 = 10%). The `sell_signals` and `hold_signals` counts were captured before the SELL overrides were removed in version 1.1.0, so some of those HOLD days would now count as SELL. Every other field is unaffected.
+   Returns are expressed as decimals (0.10 = 10%). The `sell_signals` and `hold_signals` counts were captured before the SELL overrides were removed in version 1.1.0, so some of those HOLD days would now count as SELL. Every other field is unaffected. `periods_per_year` was added in version 1.3.0; it is 252 for AAPL, so the captured Sharpe ratio is unchanged.
 
    **How the backtest trades.** It follows `/signal`'s advice the way you could in a real brokerage account:
    - **Long-only.** BUY holds a position sized exactly as `/signal`'s `decision` block (0–10% of the portfolio). SELL and HOLD both mean cash. Nothing is ever shorted.
@@ -329,7 +330,8 @@ Start the server, then open `http://127.0.0.1:8000/docs` in your browser. The do
    - **Warm-up.** The first ~54 trading days are indicator warm-up (MA50 plus its 5-day slope), when no signal is possible. The backtest starts on the first day a signal can be computed, and buy-and-hold is measured from that same day.
 
    **Response fields.**
-   - `sharpe_ratio` — annualized Sharpe ratio of the daily strategy returns (risk-free rate 0.0; 0.0 when undefined).
+   - `sharpe_ratio` — annualized Sharpe ratio of the daily strategy returns: their mean over their standard deviation, times the square root of `periods_per_year` (risk-free rate 0.0; 0.0 when undefined).
+   - `periods_per_year` — daily bars in a year for this symbol: 365 when it trades every day (crypto), 252 for stocks, indices, futures and FX, which trade on weekdays. It is read from the price dates: a symbol counts as trading every day when at least a fifth of its bars fall on a Saturday or Sunday. On five years of data fetched on 2026-11-29 that share is 28.5% for BTC-USD, ETH-USD and SOL-USD and 0% for AAPL, SPY, ^GSPC, EURUSD=X, GC=F and 7203.T. Annualizing crypto with 252 would understate its Sharpe ratio by about 17%.
    - `max_drawdown` — the largest peak-to-trough fall in portfolio value, as a negative decimal.
    - `trades` — the number of days the position size changed. Each one pays the trading cost.
    - `total_trading_costs` — the sum of all trading costs, as a fraction of the portfolio.
