@@ -100,7 +100,8 @@ def test_day_after_a_holiday_follows_on_from_the_day_before_it():
 
 @pytest.mark.parametrize("missed", [1, 3, 10])
 def test_catch_up_after_missed_days_matches_running_every_day(missed):
-    price_data = sample_prices()
+    # This seed changes position over the final two days under the current rules.
+    price_data = sample_prices(seed=7)
     dates = bar_dates(price_data)
     window = dates[-(missed + 2) :]
 

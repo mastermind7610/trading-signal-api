@@ -29,7 +29,6 @@ class SignalFacts:
     # The thresholds the signal code applies.
     min_bars: int
     trend_falling_slope: float
-    overbought_rsi: float
     full_confidence_strength: float
     # Date of the bar the indicators were read from, when the prices are dated.
     as_of: date | None = None
@@ -78,7 +77,7 @@ def _trend(facts: SignalFacts) -> str:
 def _rsi(facts: SignalFacts) -> str:
     if facts.rsi is None:
         return "RSI is not available yet"
-    return f"RSI is {facts.rsi:.1f} (limit {facts.overbought_rsi:g})"
+    return f"RSI is {facts.rsi:.1f}"
 
 
 def _macd(facts: SignalFacts) -> str:
@@ -93,13 +92,6 @@ def _veto(reason: str, facts: SignalFacts) -> str | None:
         return (
             f"the 50-day average fell {_percent(abs(facts.trend_slope))} over 5 days, "
             f"more than the {_percent(abs(facts.trend_falling_slope), 0)} limit"
-        )
-    if reason == "buy_vetoed_overbought" and facts.rsi is not None:
-        return f"RSI is {facts.rsi:.1f}, above the overbought limit of {facts.overbought_rsi:g}"
-    if reason == "buy_vetoed_macd_bearish" and facts.macd_histogram is not None:
-        return (
-            f"the MACD histogram is {facts.macd_histogram:+.2f}, below zero, so momentum "
-            "disagrees with the crossover"
         )
     return None
 
@@ -133,8 +125,7 @@ def explain_signal(
     """A few sentences on how `signal` was reached, for the /signal response.
 
     `reason` is the code services.signal reported; `position_pct` is the
-    decision block's position. Only the veto named by `reason` is described:
-    the checks run in order and the first that matches decides.
+    decision block's position. A falling-trend veto is described when it fires.
     """
     heading = _heading(signal, facts)
     crossover = _crossover(facts)
@@ -154,8 +145,8 @@ def explain_signal(
             return (
                 f"{heading} {crossover}: a bullish crossover, confidence {confidence:.2f} "
                 f"({facts.full_confidence_strength:g} times or more earns the "
-                f"{CONFIDENCE_MAX:g} cap). The trend, RSI and MACD checks all passed: "
-                f"{_trend(facts)}, {_rsi(facts)}, and {_macd(facts)}. Suggested position: "
+                f"{CONFIDENCE_MAX:g} cap). The trend check passed: {_trend(facts)}. "
+                f"For reference, {_rsi(facts)} and {_macd(facts)}. Suggested position: "
                 f"{_percent(position_pct)} of the portfolio, at most "
                 f"{_percent(MAX_POSITION_PCT, 0)}."
             )

@@ -26,10 +26,7 @@ def _mock_price_data(monkeypatch, close_prices):
 
 
 def _rising_series(length=89, start=100.0):
-    # Net-upward sawtooth (+2 / -1) so the RSI stays moderate (~67) and does
-    # not trip the overbought override, unlike a strictly monotonic series.
-    # An odd length ends on an up-tick so the MACD histogram is positive,
-    # i.e. momentum confirms the uptrend and the BUY override does not fire.
+    # Net-upward sawtooth (+2 / -1), ending on an up-tick by default.
     prices = []
     value = start
     for i in range(length):
@@ -99,7 +96,6 @@ def test_generate_signal_exposes_latest_macd_values(monkeypatch):
     assert result["macd_line"] == pytest.approx(macd_line.iloc[-1])
     assert result["signal_line"] == pytest.approx(signal_line.iloc[-1])
     assert result["histogram"] == pytest.approx(histogram.iloc[-1])
-    # The BUY stands only because the exposed histogram confirms it.
     assert result["histogram"] > 0
 
 
@@ -152,8 +148,7 @@ def test_post_signal_response_macd_null_for_thin_history(monkeypatch):
 
 
 def test_generate_signal_exposes_latest_rsi_value(monkeypatch):
-    # The raw 14-day RSI is reported, not the neutral 50 the overrides fall
-    # back to.
+    # The raw 14-day RSI is reported.
     fake_features = pd.DataFrame(
         {
             "Close": [103.0],
@@ -173,9 +168,8 @@ def test_generate_signal_exposes_latest_rsi_value(monkeypatch):
     assert result["rsi"] == 57.34
 
 
-def test_generate_signal_rsi_null_but_override_stays_neutral(monkeypatch):
-    # Thin history: RSI is NaN. The response reports null, yet the BUY stands
-    # because the overbought override still reads a neutral 50 internally.
+def test_generate_signal_rsi_null_does_not_change_buy(monkeypatch):
+    # Thin history: RSI is NaN, so the response reports null.
     fake_features = pd.DataFrame(
         {
             "Close": [103.0],
@@ -257,8 +251,7 @@ def _mock_features(monkeypatch, fake_features):
     )
 
 
-def test_generate_signal_rsi_overbought_downgrades_buy(monkeypatch):
-    # ma_20 > ma_50 would be BUY, but RSI > 70 forces HOLD.
+def test_generate_signal_rsi_overbought_keeps_buy(monkeypatch):
     fake_features = pd.DataFrame(
         {
             "Close": [150.0],
@@ -274,7 +267,9 @@ def test_generate_signal_rsi_overbought_downgrades_buy(monkeypatch):
 
     result = signal_service.generate_signal("aapl")
 
-    assert result["signal"] == "HOLD"
+    assert result["signal"] == "BUY"
+    assert result["reason"] == "ma_crossover_bullish"
+    assert result["rsi"] == 75.0
 
 
 def test_generate_signal_rsi_oversold_keeps_sell(monkeypatch):
@@ -298,9 +293,7 @@ def test_generate_signal_rsi_oversold_keeps_sell(monkeypatch):
     assert result["signal"] == "SELL"
 
 
-def test_generate_signal_macd_disagreement_downgrades_buy(monkeypatch):
-    # ma_20 > ma_50 would be BUY, but a negative MACD histogram (bearish
-    # momentum) disagrees with the crossover and forces HOLD.
+def test_generate_signal_macd_disagreement_keeps_buy(monkeypatch):
     fake_features = pd.DataFrame(
         {
             "Close": [150.0],
@@ -317,7 +310,9 @@ def test_generate_signal_macd_disagreement_downgrades_buy(monkeypatch):
 
     result = signal_service.generate_signal("aapl")
 
-    assert result["signal"] == "HOLD"
+    assert result["signal"] == "BUY"
+    assert result["reason"] == "ma_crossover_bullish"
+    assert result["histogram"] == -0.5
 
 
 def test_generate_signal_macd_disagreement_keeps_sell(monkeypatch):
@@ -343,8 +338,7 @@ def test_generate_signal_macd_disagreement_keeps_sell(monkeypatch):
 
 
 def test_generate_signal_macd_agreement_keeps_buy(monkeypatch):
-    # A positive MACD histogram agrees with the bullish crossover, so the
-    # BUY stands.
+    # A positive MACD histogram is reported alongside a bullish crossover.
     fake_features = pd.DataFrame(
         {
             "Close": [150.0],
@@ -365,8 +359,7 @@ def test_generate_signal_macd_agreement_keeps_buy(monkeypatch):
 
 
 def test_generate_signal_missing_macd_keeps_buy(monkeypatch):
-    # MACD is optional: when the histogram is absent the neutral default
-    # leaves the crossover signal untouched.
+    # MACD is optional and does not determine the crossover signal.
     fake_features = pd.DataFrame(
         {
             "Close": [150.0],
@@ -408,29 +401,35 @@ def test_generate_signal_clean_buy_reports_crossover_reason(monkeypatch):
     assert result["confidence"] == 0.8
 
 
-def test_generate_signal_overbought_veto_names_reason_and_resets_confidence(monkeypatch):
-    # A wide crossover would be a high-confidence BUY, but RSI > 70 vetoes it.
-    # The response must name the veto and drop confidence to the HOLD floor
-    # rather than report the rejected crossover's 0.95.
+@pytest.mark.parametrize("trend_slope, expected_signal, expected_reason, expected_confidence", [
+    (0.0, "BUY", "ma_crossover_bullish", 0.95),
+    (-0.02, "HOLD", "buy_vetoed_trend_falling", 0.5),
+])
+def test_buy_with_retired_veto_conditions_preserves_trend_rule(
+    monkeypatch, trend_slope, expected_signal, expected_reason, expected_confidence
+):
     fake_features = pd.DataFrame(
         {
             "Close": [104.0],
             "ma_20": [104.0],
             "ma_50": [100.0],
             "rolling_volatility": [0.01],
-            "trend_slope": [0.0],
+            "trend_slope": [trend_slope],
             "price_position": [0.04],
             "rsi": [75.0],
-            "macd_histogram": [0.5],
+            "macd_histogram": [-0.5],
         }
     )
     _mock_features(monkeypatch, fake_features)
 
     result = signal_service.generate_signal("aapl")
 
-    assert result["signal"] == "HOLD"
-    assert result["reason"] == "buy_vetoed_overbought"
-    assert result["confidence"] == 0.5
+    assert result["signal"] == expected_signal
+    assert result["reason"] == expected_reason
+    assert result["confidence"] == expected_confidence
+    assert result["rsi"] == 75.0
+    assert result["histogram"] == -0.5
+    assert result["decision"]["position_pct"] == (0.1 if expected_signal == "BUY" else 0.0)
 
 
 def test_generate_signal_oversold_sell_keeps_its_reason_and_confidence(monkeypatch):
@@ -671,10 +670,9 @@ def test_crossover_strength_with_zero_volatility():
     assert signal_service.crossover_strength(100.0, 100.0, 0.0) == 0.0
 
 
-def test_buy_veto_thresholds_are_the_documented_ones():
+def test_buy_veto_threshold_is_the_documented_one():
     # The README's Signal Logic section quotes these numbers.
     assert signal_service.TREND_FALLING_SLOPE == -0.01
-    assert signal_service.OVERBOUGHT_RSI == 70.0
 
 
 def _complete_bullish_row(**values):
@@ -694,9 +692,8 @@ def _complete_bullish_row(**values):
     return pd.DataFrame([row])
 
 
-def test_buy_vetoes_read_the_named_thresholds(monkeypatch):
-    # Moving a constant moves its check, so the constants are the only copy
-    # of these thresholds.
+def test_buy_veto_reads_the_named_threshold(monkeypatch):
+    # Moving the constant moves its check.
     features = _complete_bullish_row(trend_slope=-0.005, rsi=65.0)
 
     def reason():
@@ -708,11 +705,6 @@ def test_buy_vetoes_read_the_named_thresholds(monkeypatch):
 
     monkeypatch.setattr(signal_service, "TREND_FALLING_SLOPE", -0.001)
     assert reason() == "buy_vetoed_trend_falling"
-
-    monkeypatch.setattr(signal_service, "TREND_FALLING_SLOPE", -0.01)
-    monkeypatch.setattr(signal_service, "OVERBOUGHT_RSI", 60.0)
-    assert reason() == "buy_vetoed_overbought"
-
 
 def test_generate_signal_invalid_ma_50_fallback(monkeypatch):
     price_data = _price_data(list(range(100, 160)))

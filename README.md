@@ -8,7 +8,7 @@ A paper trading signal and backtesting system built with FastAPI.
 
 ## Purpose
 
-TRADING_SIMMS generates trading signals (BUY / SELL / HOLD) from a 20/50-day moving average crossover filtered by trend, RSI and MACD checks, translates each signal into a position-sizing decision for a given portfolio, and evaluates strategy performance through historical backtesting. A daily command-line run applies the same rules one trading day at a time and keeps the resulting paper account in MongoDB. It is backend-only — no frontend and no broker integration.
+TRADING_SIMMS generates trading signals (BUY / SELL / HOLD) from a 20/50-day moving average crossover filtered by a falling-trend check, translates each signal into a position-sizing decision for a given portfolio, and evaluates strategy performance through historical backtesting. A daily command-line run applies the same rules one trading day at a time and keeps the resulting paper account in MongoDB. It is backend-only — no frontend and no broker integration.
 
 ---
 
@@ -274,22 +274,22 @@ Start the server, then open `http://127.0.0.1:8000/docs` in your browser. The do
    { "symbol": "AAPL", "portfolio_value": 10000 }
    ```
 3. Click **Execute**
-4. Example response, captured after the close on 2026-11-23 (live values change daily):
+4. Illustrative response (live values change daily):
    ```json
    {
      "symbol": "AAPL",
-     "signal": "HOLD",
-     "confidence": 0.5,
-     "reason": "buy_vetoed_macd_bearish",
-     "explanation": "HOLD as of 2026-11-23. The 20-day average is 1.7% above the 50-day, 0.9 times the typical daily move of 1.8%: a bullish crossover, but the BUY was held back because the MACD histogram is -0.74, below zero, so momentum disagrees with the crossover. No position.",
+     "signal": "BUY",
+     "confidence": 0.8,
+     "reason": "ma_crossover_bullish",
+     "explanation": "BUY as of 2026-11-20. The 20-day average is 2.0% above the 50-day, 2.0 times the typical daily move of 1.0%: a bullish crossover, confidence 0.80 (3 times or more earns the 0.95 cap). The trend check passed: the 50-day average moved +0.3% over 5 days. For reference, RSI is 57.3 and the MACD histogram is -0.74. Suggested position: 6.7% of the portfolio, at most 10%.",
      "decision": {
-       "position_pct": 0.0,
-       "position_value": 0.0
+       "position_pct": 0.0667,
+       "position_value": 667.0
      },
-     "rsi": 63.303226203124616,
-     "macd_line": 2.5499793263517176,
-     "signal_line": 3.2916402727742957,
-     "histogram": -0.7416609464225781
+     "rsi": 57.3,
+     "macd_line": 2.55,
+     "signal_line": 3.29,
+     "histogram": -0.74
    }
    ```
    Signal will be BUY, SELL, or HOLD depending on current market data. Confidence is between 0.5 and 0.95 and measures how decisive the moving-average crossover is (see [Signal Logic](#signal-logic)). `reason` is a machine-readable code for how the signal was reached — the crossover basis, the veto that forced HOLD, or the fallback that did (see [Reason codes](#reason-codes)). `explanation` says the same thing in plain English, with the numbers it was decided on (see [Explanation](#explanation)). The `decision` block sizes a position from the confidence score: `position_pct` is the fraction of the portfolio to allocate (capped at 10%), and `position_value` is that fraction applied to `portfolio_value`. `rsi` is the latest 14-day Relative Strength Index (0–100). `macd_line`, `signal_line` and `histogram` are the latest MACD (12/26/9) values. `rsi` and the MACD fields are `null` when there is not enough history to compute them.
@@ -321,7 +321,7 @@ Start the server, then open `http://127.0.0.1:8000/docs` in your browser. The do
      "average_exposure": 0.0088
    }
    ```
-   Returns are expressed as decimals (0.10 = 10%). The `sell_signals` and `hold_signals` counts were captured before the SELL overrides were removed in version 1.1.0, so some of those HOLD days would now count as SELL. Every other field is unaffected. `periods_per_year` was added in version 1.3.0; it is 252 for AAPL, so the captured Sharpe ratio is unchanged.
+   Returns are expressed as decimals (0.10 = 10%). This historical example predates the removal of the SELL, overbought and bearish-MACD overrides; signal counts and strategy-dependent figures can therefore differ under the current rules. `periods_per_year` was added in version 1.3.0 and is 252 for AAPL.
 
    **How the backtest trades.** It follows `/signal`'s advice the way you could in a real brokerage account:
    - **Long-only.** BUY holds a position sized exactly as `/signal`'s `decision` block (0–10% of the portfolio). SELL and HOLD both mean cash. Nothing is ever shorted.
@@ -349,17 +349,15 @@ Start the server, then open `http://127.0.0.1:8000/docs` in your browser. The do
 
 If data is insufficient (fewer than 50 trading days) or features contain NaN values, the system falls back to HOLD with confidence 0.5.
 
-A BUY is then checked against three overrides. Each can only downgrade it to HOLD, never upgrade a signal:
+A **BUY** is downgraded to **HOLD** if the 50-day trend slope is falling hard (< -0.01). This check never upgrades a signal.
 
-- A **BUY** is downgraded to **HOLD** if the 50-day trend slope is falling hard (< -0.01).
-- A **BUY** is downgraded to **HOLD** if RSI is overbought (> 70).
-- A **BUY** is downgraded to **HOLD** if the MACD histogram is negative (momentum disagrees with the bullish crossover).
+The overbought and bearish-MACD BUY vetoes were removed for parsimony: neither has demonstrated an out-of-sample benefit in a strategy that already shows no edge versus buy-and-hold. The [veto ablation study](research/RESEARCH.md) compared those vetoes only in the tuning window; its holdout did not test their individual effects.
 
 A **SELL** is never overridden. The system is long-only, so SELL and HOLD both mean cash, and turning one into the other cannot change a position. Until version 1.1.0, four overrides did exactly that. The [veto ablation study](research/RESEARCH.md) showed they never changed a position, a return or a risk figure, so they were removed (see [Retired reason codes](#retired-reason-codes)).
 
-RSI is a 14-day Relative Strength Index. `/signal` returns its raw value, or `null` when there is too little history to compute it. For the overrides above, an unavailable RSI is treated as a neutral 50 so it never forces an override — that default is internal to the override check and is not what the response reports.
+RSI is a 14-day Relative Strength Index. `/signal` returns its raw value, or `null` when there is too little history to compute it. It does not veto a signal.
 
-MACD is the standard 12/26/9 Moving Average Convergence Divergence: the MACD line is the 12-day EMA minus the 26-day EMA, the signal line is a 9-day EMA of the MACD line, and the histogram is their difference. `/signal` returns all three. When there is not enough history they are `null` in the response and the histogram defaults to a neutral 0 so it never forces an override.
+MACD is the standard 12/26/9 Moving Average Convergence Divergence: the MACD line is the 12-day EMA minus the 26-day EMA, the signal line is a 9-day EMA of the MACD line, and the histogram is their difference. `/signal` returns all three, or `null` when there is not enough history. MACD does not veto a signal.
 
 ### Reason codes
 
@@ -371,15 +369,13 @@ Every `/signal` response carries a `reason`: a single machine-readable code for 
 | `ma_crossover_bearish` | SELL — 20-day MA below 50-day MA, no veto |
 | `no_ma_crossover` | HOLD — the moving averages coincide |
 | `buy_vetoed_trend_falling` | BUY vetoed — 50-day trend falling hard (< -0.01) |
-| `buy_vetoed_overbought` | BUY vetoed — RSI overbought (> 70) |
-| `buy_vetoed_macd_bearish` | BUY vetoed — MACD histogram negative |
 | `insufficient_price_history` | HOLD — fewer than 50 trading days of prices |
 | `missing_feature_columns` | HOLD — a required feature column was absent |
 | `insufficient_feature_data` | HOLD — no row had every required feature present |
 | `invalid_feature_values` | HOLD — a required feature was null, or MA50 was zero |
 | `invalid_confidence` | HOLD — the computed confidence was not finite |
 
-The overrides are checked in the order listed under [Signal Logic](#signal-logic), and only the first one that matches can fire, so a `buy_vetoed_*` code names the single veto responsible. Whenever a veto downgrades a BUY to HOLD, confidence is the HOLD floor of 0.5, not the score the rejected crossover would have earned. A SELL reports the crossover's own confidence.
+When the falling-trend veto downgrades a BUY to HOLD, confidence is the HOLD floor of 0.5, not the score the rejected crossover would have earned. A SELL reports the crossover's own confidence.
 
 #### Retired reason codes
 
@@ -391,6 +387,13 @@ These codes were removed in version 1.1.0 (2026-11-22), along with the SELL over
 | `sell_vetoed_price_above_ma50` | SELL reported as HOLD — price well above MA50 (> 5%) |
 | `sell_vetoed_oversold` | SELL reported as HOLD — RSI oversold (< 30) |
 | `sell_vetoed_macd_bullish` | SELL reported as HOLD — MACD histogram positive |
+
+The following BUY reason codes have also been retired. Existing ledger entries retain their original codes; `/signal` no longer returns them.
+
+| `reason` | Meaning |
+|----------|---------|
+| `buy_vetoed_overbought` | BUY reported as HOLD — RSI overbought (> 70) |
+| `buy_vetoed_macd_bearish` | BUY reported as HOLD — MACD histogram negative |
 
 ### Confidence
 
@@ -420,14 +423,14 @@ Confidence describes the crossover. When a veto downgrades a BUY to HOLD, report
 
 Every `/signal` response carries an `explanation`: a few sentences on how the signal was reached, with the numbers it was decided on. `services/explanations.py` writes it from the same indicator row, the same thresholds and the same reason code the decision used, and evaluates no rule of its own, so it cannot disagree with the rest of the response. The same input always gives the same text; no language model is involved.
 
-- A **BUY** gives the crossover (how far the 20-day average is above the 50-day, in percent and in typical daily moves), its confidence, the values the trend, RSI and MACD checks passed with, and the suggested position.
-- A **HOLD from a veto** gives the crossover and names the one veto that held the BUY back, with its value and threshold. The checks run in order and the first match decides, as `reason` reports, so later checks are not described.
+- A **BUY** gives the crossover (how far the 20-day average is above the 50-day, in percent and in typical daily moves), its confidence, the trend check, RSI and MACD values for reference, and the suggested position.
+- A **HOLD from the trend veto** gives the crossover and the value and threshold that held the BUY back.
 - A **SELL** gives the crossover and its confidence, and says that SELL means holding cash.
 - A **fallback HOLD** says why no signal could be formed, for example too little price history.
 
 Continuing the example above, with illustrative trend, RSI and MACD values, a BUY reads:
 
-> BUY as of 2026-11-20. The 20-day average is 2.0% above the 50-day, 2.0 times the typical daily move of 1.0%: a bullish crossover, confidence 0.80 (3 times or more earns the 0.95 cap). The trend, RSI and MACD checks all passed: the 50-day average moved +0.3% over 5 days, RSI is 57.3 (limit 70), and the MACD histogram is +0.74. Suggested position: 6.7% of the portfolio, at most 10%.
+> BUY as of 2026-11-20. The 20-day average is 2.0% above the 50-day, 2.0 times the typical daily move of 1.0%: a bullish crossover, confidence 0.80 (3 times or more earns the 0.95 cap). The trend check passed: the 50-day average moved +0.3% over 5 days. For reference, RSI is 57.3 and the MACD histogram is +0.74. Suggested position: 6.7% of the portfolio, at most 10%.
 
 The date is that of the bar the indicators were read from. While a market is open, Yahoo Finance's latest bar is the day in progress, so a reading taken then can change before the close.
 
@@ -444,13 +447,13 @@ Generated by `python scripts/backtest_report.py` on 2026-11-12. Long-only backte
 | MSFT   | -0.72%          | +73.53%             | -0.31  | -1.19%       | 0.56%         | 147    | 127 / 141 / 931        |
 | NVDA   | +0.39%          | +561.21%            | 0.07   | -2.12%       | 0.82%         | 174    | 171 / 146 / 882        |
 
-The BUY / SELL / HOLD days were counted before the four SELL overrides were removed in version 1.1.0, so some of those HOLD days would now count as SELL. Every other column is unaffected: the removal changes no position.
+These historical figures predate the removal of the four SELL overrides and the overbought and bearish-MACD BUY vetoes. The SELL removal changed labels only; the BUY removals can also change positions and strategy metrics. The table has not been rerun under the current rules.
 
 **What the numbers say.** The strategy is in cash on 83 to 89% of days. When the table was generated, seven overrides downgraded most crossovers, so HOLD fired on 73 to 78% of days and SELL (also cash, since the system is long-only) on most of the rest. BUY fires on only 11 to 17% of days. On those days the position averages 5 to 6% of the portfolio, so average exposure over the whole period is about 1% and the strategy's returns are necessarily small: between -0.72% and +0.39%, against buy-and-hold gains of +73.53% to +561.21%.
 
 The small exposure is the consequence of a cautious rule set, not the cause of the underperformance. An earlier version of this backtest (same signals, 100% invested on BUY, 100% short on SELL, no costs, same-day fills) also trailed buy-and-hold on all four symbols: SPY +11.7% vs +77.3%, AAPL +22.0% vs +105.8%, MSFT -35.0% vs +79.0%, NVDA -0.3% vs +720.7%. Over this period a filtered 20/50-day crossover has no edge over simply holding these symbols, all of which trended strongly upward.
 
-[research/RESEARCH.md](research/RESEARCH.md) tests that claim more carefully, in a study pre-registered before any data was downloaded. It covers fifteen years of ten large caps, tunes on 2012 to 2021, and checks the one chosen variant once on 2021 to 2026. No variant of the strategy beats buy-and-hold's Sharpe ratio in either window. The study also found that the four SELL overrides never changed a position, because SELL and HOLD both mean cash (they have since been removed), and that the MACD and overbought vetoes lower the Sharpe ratio rather than raise it.
+[research/RESEARCH.md](research/RESEARCH.md) tests that claim more carefully, in a study pre-registered before any data was downloaded. It covers fifteen years of ten large caps, tunes on 2012 to 2021, and checks the one chosen variant once on 2021 to 2026. No variant had a positive median Sharpe advantage over buy-and-hold in the tuning window, and the selected variant showed no edge on the holdout. The study found that the four SELL overrides never changed a position because SELL and HOLD both mean cash. Comparisons of the MACD and overbought vetoes were in-sample only; their individual effects were not tested on the holdout.
 
 What the backtest does show is that the pipeline behaves as documented: positions follow confidence, every change in position pays a cost, and the strategy and its benchmark are measured over the same days. Past results do not guarantee future performance.
 

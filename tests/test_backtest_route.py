@@ -12,8 +12,7 @@ client = TestClient(app)
 
 
 def _rising_series(length=90, start=100.0):
-    # Net-upward sawtooth keeps RSI moderate so BUYs are not all suppressed by
-    # the overbought override.
+    # Net-upward sawtooth (+2 / -1).
     prices = []
     value = start
     for i in range(length):
@@ -43,11 +42,9 @@ def test_post_backtest_success(monkeypatch):
     assert body["symbol"] == "AAPL"
     assert body["buy_signals"] > 0
     assert body["sell_signals"] == 0
-    assert body["hold_signals"] > 0
+    assert body["hold_signals"] == 0
     assert body["buy_and_hold_return"] > 0
-    # The MACD momentum filter whipsaws this naive crossover strategy on the
-    # mean-reverting sawtooth, so we only assert the metrics are computed rather
-    # than a positive strategy return (see tests/test_backtest.py).
+    # Check that the metrics are computed without assuming profitability.
     assert math.isfinite(body["cumulative_strategy_return"])
     assert math.isfinite(body["sharpe_ratio"])
     # The fake prices carry no dates, so they are annualized as weekday bars.

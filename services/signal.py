@@ -27,13 +27,10 @@ REQUIRED_FEATURE_COLUMNS = [
 # top quarter above 3, so 3 maps a typical BUY to about 0.75 and a clearly
 # established trend to the cap.
 FULL_CONFIDENCE_STRENGTH = 3.0
-# Thresholds of the BUY vetoes, named so that anything describing a signal
-# quotes the numbers the checks themselves use.
+# The BUY veto threshold is shared with the signal explanation.
 # A BUY is held back when the 50-day average changed by less than this
 # fraction over the last 5 days (it fell by more than 1%).
 TREND_FALLING_SLOPE = -0.01
-# A BUY is held back when the 14-day RSI is above this (overbought).
-OVERBOUGHT_RSI = 70.0
 
 
 def _safe_float(value: Any) -> float | None:
@@ -248,14 +245,7 @@ def generate_signal_from_features(
     trend_slope = _safe_float(latest.get("trend_slope")) or 0.0
 
     # The raw RSI is reported on the response; null when history is too thin.
-    # The overrides read a neutral 50 in that case so a missing RSI never
-    # forces a downgrade (behavior unchanged from before it was exposed).
     rsi = _safe_float(latest.get("rsi"))
-    rsi_for_override = 50.0 if rsi is None else rsi
-
-    macd_histogram = macd["histogram"]
-    if macd_histogram is None:
-        macd_histogram = 0.0  # neutral default when MACD is unavailable
 
     if ma_20 > ma_50:
         signal = "BUY"
@@ -271,7 +261,7 @@ def generate_signal_from_features(
     # comparing against this, so the HOLD confidence can be reset below.
     crossover_signal = signal
 
-    # The overrides only ever downgrade a BUY. A SELL is never overridden: the
+    # The override only ever downgrades a BUY. A SELL is never overridden: the
     # strategy is long-only, so SELL and HOLD both mean cash, and turning one
     # into the other cannot change a position. The four SELL overrides that
     # used to sit here were removed for that reason (see research/RESEARCH.md
@@ -281,17 +271,6 @@ def generate_signal_from_features(
     if signal == "BUY" and trend_slope < TREND_FALLING_SLOPE:
         signal = "HOLD"
         reason = "buy_vetoed_trend_falling"
-
-    # Override: don't BUY if overbought (RSI above OVERBOUGHT_RSI)
-    if signal == "BUY" and rsi_for_override > OVERBOUGHT_RSI:
-        signal = "HOLD"
-        reason = "buy_vetoed_overbought"
-
-    # Override: don't BUY if MACD momentum disagrees with the crossover
-    # (negative histogram = MACD line below its signal line = bearish momentum)
-    if signal == "BUY" and macd_histogram < 0:
-        signal = "HOLD"
-        reason = "buy_vetoed_macd_bearish"
 
     confidence = compute_confidence(ma_20, ma_50, rolling_volatility)
 
@@ -355,7 +334,6 @@ def _signal_facts(row: pd.Series | None, bars: int) -> SignalFacts:
         "bars": bars,
         "min_bars": MIN_REQUIRED_ROWS,
         "trend_falling_slope": TREND_FALLING_SLOPE,
-        "overbought_rsi": OVERBOUGHT_RSI,
         "full_confidence_strength": FULL_CONFIDENCE_STRENGTH,
     }
 

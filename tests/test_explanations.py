@@ -30,7 +30,6 @@ FACTS = SignalFacts(
     bars=120,
     min_bars=50,
     trend_falling_slope=-0.01,
-    overbought_rsi=70.0,
     full_confidence_strength=3.0,
     as_of=date(2026, 11, 20),
     gap=0.02,
@@ -56,9 +55,9 @@ def test_bullish_crossover_names_each_check_and_the_position():
 
     assert text == (
         f"BUY as of 2026-11-20. {BULLISH_CROSSOVER}, confidence 0.80 (3 times or "
-        "more earns the 0.95 cap). The trend, RSI and MACD checks all passed: the "
-        "50-day average moved +0.3% over 5 days, RSI is 57.3 (limit 70), and the "
-        "MACD histogram is +0.74. Suggested position: 6.7% of the portfolio, at "
+        "more earns the 0.95 cap). The trend check passed: the 50-day average moved "
+        "+0.3% over 5 days. For reference, RSI is 57.3 and the MACD histogram is "
+        "+0.74. Suggested position: 6.7% of the portfolio, at "
         "most 10%."
     )
 
@@ -95,17 +94,6 @@ def test_bearish_crossover_says_sell_means_cash():
             {"trend_slope": -0.012},
             "the 50-day average fell 1.2% over 5 days, more than the 1% limit",
         ),
-        (
-            "buy_vetoed_overbought",
-            {"rsi": 73.2},
-            "RSI is 73.2, above the overbought limit of 70",
-        ),
-        (
-            "buy_vetoed_macd_bearish",
-            {"macd_histogram": -0.74},
-            "the MACD histogram is -0.74, below zero, so momentum disagrees with the "
-            "crossover",
-        ),
     ],
 )
 def test_a_vetoed_buy_names_the_one_veto_responsible(reason, values, because):
@@ -118,9 +106,6 @@ def test_a_vetoed_buy_names_the_one_veto_responsible(reason, values, because):
 
 
 def test_veto_text_quotes_the_thresholds_it_is_given():
-    assert "above the overbought limit of 65" in _explain(
-        "buy_vetoed_overbought", rsi=67.0, overbought_rsi=65.0
-    )
     assert "more than the 2% limit" in _explain(
         "buy_vetoed_trend_falling", trend_slope=-0.025, trend_falling_slope=-0.02
     )
@@ -152,7 +137,6 @@ def test_too_little_history_counts_the_bars():
         bars=1,
         min_bars=50,
         trend_falling_slope=-0.01,
-        overbought_rsi=70.0,
         full_confidence_strength=3.0,
     )
 
@@ -189,7 +173,7 @@ def _documented_reason_codes():
 def test_every_documented_reason_code_has_its_own_explanation():
     codes = _documented_reason_codes()
 
-    assert len(codes) == 11
+    assert len(codes) == 9
     for code in codes:
         assert "Reason code:" not in _explain(code), code
 
@@ -219,13 +203,13 @@ def _fake_signal_inputs(monkeypatch, **values):
 
 def test_signal_explanation_quotes_the_threshold_the_check_used(monkeypatch):
     # Moving the rule's constant moves the check and the text together.
-    _fake_signal_inputs(monkeypatch, rsi=65.0)
-    monkeypatch.setattr(signal_service, "OVERBOUGHT_RSI", 60.0)
+    _fake_signal_inputs(monkeypatch, trend_slope=-0.025)
+    monkeypatch.setattr(signal_service, "TREND_FALLING_SLOPE", -0.02)
 
     result = signal_service.generate_signal("aapl")
 
-    assert result["reason"] == "buy_vetoed_overbought"
-    assert "RSI is 65.0, above the overbought limit of 60" in result["explanation"]
+    assert result["reason"] == "buy_vetoed_trend_falling"
+    assert "fell 2.5% over 5 days, more than the 2% limit" in result["explanation"]
 
 
 def test_signal_explanation_is_dated_and_matches_the_response(monkeypatch):
@@ -286,18 +270,10 @@ def test_every_day_of_two_long_histories_is_explained_from_its_own_values():
             elif reason == "buy_vetoed_trend_falling":
                 assert facts.trend_slope < signal_service.TREND_FALLING_SLOPE
                 assert f"fell {abs(facts.trend_slope) * 100:.1f}% over 5 days" in text
-            elif reason == "buy_vetoed_overbought":
-                assert facts.rsi > signal_service.OVERBOUGHT_RSI
-                assert f"RSI is {facts.rsi:.1f}, above the overbought limit of 70" in text
-            elif reason == "buy_vetoed_macd_bearish":
-                assert facts.macd_histogram < 0
-                assert f"the MACD histogram is {facts.macd_histogram:+.2f}, below zero" in text
 
-    # Each of the five crossover outcomes occurs, so no branch passes vacuously.
+    # Each remaining crossover outcome occurs, so no branch passes vacuously.
     assert seen >= {
         "ma_crossover_bullish",
         "ma_crossover_bearish",
         "buy_vetoed_trend_falling",
-        "buy_vetoed_overbought",
-        "buy_vetoed_macd_bearish",
     }

@@ -49,8 +49,7 @@ def _script_signals(monkeypatch, script):
 
 
 def _rising_series(length=90, start=100.0):
-    # Net-upward sawtooth (+2 / -1) keeps RSI moderate so the overbought
-    # override does not suppress every BUY, as a monotonic series would.
+    # Net-upward sawtooth (+2 / -1).
     prices = []
     value = start
     for i in range(length):
@@ -76,12 +75,9 @@ def test_run_backtest_counts_buy_signals():
     assert result["symbol"] == "AAPL"
     assert result["buy_signals"] > 0
     assert result["sell_signals"] == 0
-    assert result["hold_signals"] > 0
+    assert result["hold_signals"] == 0
     assert result["buy_and_hold_return"] > 0
-    # The MACD momentum filter downgrades BUYs whenever the histogram turns
-    # negative, which whipsaws this naive crossover strategy on a mean-reverting
-    # sawtooth. We no longer assert the strategy is profitable here, only that
-    # the metrics are computed.
+    # Check that the metrics are computed without assuming profitability.
     assert math.isfinite(result["cumulative_strategy_return"])
     assert math.isfinite(result["sharpe_ratio"])
     # Position size follows confidence, so BUY days put real money to work.

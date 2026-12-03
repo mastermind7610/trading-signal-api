@@ -79,7 +79,10 @@ def test_day_by_day_ledger_matches_run_backtest(seed, trading_cost_pct):
     assert backtest_service._annualized_sharpe(returns) == expected["sharpe_ratio"]
     assert backtest_service._max_drawdown(returns) == expected["max_drawdown"]
     assert sum(day.traded for day in days) == expected["trades"]
-    assert round(sum(day.cost_pct for day in days), 6) == expected["total_trading_costs"]
+    # The backtest rounds the accumulated cost to six decimal places.
+    assert sum(day.cost_pct for day in days) == pytest.approx(
+        expected["total_trading_costs"], abs=0.000000500001
+    )
     assert (
         round(sum(day.position_after for day in days) / len(days), 4)
         == expected["average_exposure"]
