@@ -1,0 +1,214 @@
+{
+  "created_at": "2026-12-04T02:48:18+00:00",
+  "results": {
+    "pooled": {
+      "sampling": "pooled",
+      "raw_observations": 12490,
+      "distinct_dates": 1249,
+      "effective_sample_size": 249,
+      "model_brier": 0.2482100777710335,
+      "base_rate": 0.5752055921052631,
+      "base_rate_brier": 0.2475873868148037,
+      "pooled_significance_warning": "Pooled significance is overstated under overlapping five-day labels and correlated symbols; ESS is conservative and is not an inferential p-value.",
+      "reliability_curve": [
+        {
+          "decile": 1,
+          "raw_observations": 1694,
+          "distinct_dates": 843,
+          "effective_sample_size": 168,
+          "mean_predicted_probability": 0.5493421052631579,
+          "observed_up_rate": 0.5667060212514758,
+          "calibration_gap": 0.01736391598831799
+        },
+        {
+          "decile": 2,
+          "raw_observations": 1577,
+          "distinct_dates": 827,
+          "effective_sample_size": 165,
+          "mean_predicted_probability": 0.5748355263157895,
+          "observed_up_rate": 0.5668991756499683,
+          "calibration_gap": -0.007936350665821212
+        },
+        {
+          "decile": 3,
+          "raw_observations": 1352,
+          "distinct_dates": 839,
+          "effective_sample_size": 167,
+          "mean_predicted_probability": 0.5995065789473685,
+          "observed_up_rate": 0.522189349112426,
+          "calibration_gap": -0.07731722983494249
+        },
+        {
+          "decile": 4,
+          "raw_observations": 1195,
+          "distinct_dates": 790,
+          "effective_sample_size": 158,
+          "mean_predicted_probability": 0.6023848684210527,
+          "observed_up_rate": 0.5288702928870292,
+          "calibration_gap": -0.07351457553402341
+        },
+        {
+          "decile": 5,
+          "raw_observations": 1227,
+          "distinct_dates": 735,
+          "effective_sample_size": 147,
+          "mean_predicted_probability": 0.578125,
+          "observed_up_rate": 0.5859820700896495,
+          "calibration_gap": 0.007857070089649532
+        },
+        {
+          "decile": 6,
+          "raw_observations": 1170,
+          "distinct_dates": 779,
+          "effective_sample_size": 155,
+          "mean_predicted_probability": 0.5736019736842105,
+          "observed_up_rate": 0.535042735042735,
+          "calibration_gap": -0.03855923864147548
+        },
+        {
+          "decile": 7,
+          "raw_observations": 1051,
+          "distinct_dates": 711,
+          "effective_sample_size": 142,
+          "mean_predicted_probability": 0.5789473684210527,
+          "observed_up_rate": 0.5537583254043768,
+          "calibration_gap": -0.025189043016675905
+        },
+        {
+          "decile": 8,
+          "raw_observations": 1028,
+          "distinct_dates": 677,
+          "effective_sample_size": 135,
+          "mean_predicted_probability": 0.5752467105263158,
+          "observed_up_rate": 0.5642023346303502,
+          "calibration_gap": -0.01104437589596563
+        },
+        {
+          "decile": 9,
+          "raw_observations": 1017,
+          "distinct_dates": 668,
+          "effective_sample_size": 133,
+          "mean_predicted_probability": 0.5641447368421053,
+          "observed_up_rate": 0.5447394296951819,
+          "calibration_gap": -0.019405307146923456
+        },
+        {
+          "decile": 10,
+          "raw_observations": 1179,
+          "distinct_dates": 614,
+          "effective_sample_size": 122,
+          "mean_predicted_probability": 0.555921052631579,
+          "observed_up_rate": 0.5614927905004241,
+          "calibration_gap": 0.005571737868845128
+        }
+      ],
+      "brier_improvement": -0.0006226909562297989,
+      "beats_base_rate": false
+    },
+    "non_overlapping": {
+      "sampling": "non_overlapping",
+      "raw_observations": 2500,
+      "distinct_dates": 250,
+      "effective_sample_size": 250,
+      "model_brier": 0.24732476841408446,
+      "base_rate": 0.5700205338809035,
+      "base_rate_brier": 0.24666846038057247,
+      "pooled_significance_warning": "Pooled significance is overstated under overlapping five-day labels and correlated symbols; ESS is conservative and is not an inferential p-value.",
+      "reliability_curve": [
+        {
+          "decile": 1,
+          "raw_observations": 340,
+          "distinct_dates": 170,
+          "effective_sample_size": 170,
+          "mean_predicted_probability": 0.5359342915811088,
+          "observed_up_rate": 0.5676470588235294,
+          "calibration_gap": 0.03171276724242056
+        },
+        {
+          "decile": 2,
+          "raw_observations": 313,
+          "distinct_dates": 160,
+          "effective_sample_size": 160,
+          "mean_predicted_probability": 0.5831622176591376,
+          "observed_up_rate": 0.5878594249201278,
+          "calibration_gap": 0.0046972072609902105
+        },
+        {
+          "decile": 3,
+          "raw_observations": 280,
+          "distinct_dates": 171,
+          "effective_sample_size": 171,
+          "mean_predicted_probability": 0.5954825462012321,
+          "observed_up_rate": 0.5178571428571429,
+          "calibration_gap": -0.07762540334408918
+        },
+        {
+          "decile": 4,
+          "raw_observations": 225,
+          "distinct_dates": 153,
+          "effective_sample_size": 153,
+          "mean_predicted_probability": 0.5831622176591376,
+          "observed_up_rate": 0.5244444444444445,
+          "calibration_gap": -0.05871777321469307
+        },
+        {
+          "decile": 5,
+          "raw_observations": 261,
+          "distinct_dates": 147,
+          "effective_sample_size": 147,
+          "mean_predicted_probability": 0.5790554414784395,
+          "observed_up_rate": 0.5862068965517241,
+          "calibration_gap": 0.007151455073284629
+        },
+        {
+          "decile": 6,
+          "raw_observations": 224,
+          "distinct_dates": 154,
+          "effective_sample_size": 154,
+          "mean_predicted_probability": 0.5544147843942505,
+          "observed_up_rate": 0.5580357142857143,
+          "calibration_gap": 0.0036209298914637866
+        },
+        {
+          "decile": 7,
+          "raw_observations": 203,
+          "distinct_dates": 140,
+          "effective_sample_size": 140,
+          "mean_predicted_probability": 0.5790554414784395,
+          "observed_up_rate": 0.5270935960591133,
+          "calibration_gap": -0.051961845419326136
+        },
+        {
+          "decile": 8,
+          "raw_observations": 225,
+          "distinct_dates": 141,
+          "effective_sample_size": 141,
+          "mean_predicted_probability": 0.5790554414784395,
+          "observed_up_rate": 0.5644444444444444,
+          "calibration_gap": -0.014610997033995043
+        },
+        {
+          "decile": 9,
+          "raw_observations": 194,
+          "distinct_dates": 124,
+          "effective_sample_size": 124,
+          "mean_predicted_probability": 0.5667351129363449,
+          "observed_up_rate": 0.5876288659793815,
+          "calibration_gap": 0.020893753043036534
+        },
+        {
+          "decile": 10,
+          "raw_observations": 235,
+          "distinct_dates": 124,
+          "effective_sample_size": 124,
+          "mean_predicted_probability": 0.5441478439425051,
+          "observed_up_rate": 0.5574468085106383,
+          "calibration_gap": 0.013298964568133176
+        }
+      ],
+      "brier_improvement": -0.0006563080335119931,
+      "beats_base_rate": false
+    }
+  },
+  "pooled_significance_warning": "Pooled significance is overstated under overlapping five-day labels and correlated symbols. Compare the pooled result with the non-overlapping robustness result."
+}
