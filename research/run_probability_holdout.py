@@ -14,21 +14,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from research.config import RESULTS_DIR  # noqa: E402
 from research.probability import (  # noqa: E402
     cached_prices,
-    fit_training_variants,
     holdout_observations,
+    read_training_artifact,
 )
 from services.probability import evaluate_model  # noqa: E402
 
 RESULT_PATH = RESULTS_DIR / "probability_holdout.json"
+ARTIFACT_PATH = RESULTS_DIR / "probability_models.json"
 
 
 def main() -> int:
     if RESULT_PATH.exists():
         print(f"Refusing to overwrite {RESULT_PATH.name}: holdout already exists.")
         return 1
+    if not ARTIFACT_PATH.exists():
+        print(f"Refusing to run: {ARTIFACT_PATH.name} is missing.")
+        return 1
 
     prices = cached_prices()
-    models = fit_training_variants(prices)
+    models = read_training_artifact(ARTIFACT_PATH)
     results = {}
     for name, model in models.items():
         sample_every = 1 if name == "pooled" else 5
