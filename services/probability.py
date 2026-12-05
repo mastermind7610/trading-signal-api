@@ -8,9 +8,9 @@ shared feature, fitting, scoring, and evaluation primitives.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
