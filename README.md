@@ -461,7 +461,7 @@ What the backtest does show is that the pipeline behaves as documented: position
 
 ## Daily Paper-Trading Run
 
-`python -m pipeline` keeps a paper account for each symbol, one trading day at a time, by the same rules as the backtest: the signal from one day's close sets the position, the order fills at the next day's open, and every change in position pays the 0.1% trading cost. The backtest replays history in one pass and keeps nothing. The daily run records each day once it is over and keeps the result, the **ledger**, in MongoDB. It places no orders: the account is a calculation.
+`python -m pipeline` keeps a paper account for each symbol, one trading day at a time: the signal from one day's close sets the position and the order fills at the next day's open. By default, changes in position pay the legacy flat 0.1% trading cost. An optional cost configuration selects separately modeled per-fill costs. The backtest replays history in one pass and keeps nothing. The daily run records each day once it is over and keeps the result, the **ledger**, in MongoDB. It places no orders: the account is a calculation.
 
 ### Running it
 
@@ -492,16 +492,26 @@ SPY: up to date, last recorded day 2026-11-13
 AAPL: up to date, last recorded day 2026-11-13
 ```
 
-The exit status is `0` when every symbol is up to date, `1` when any symbol failed, and `2` when the command line is wrong or `MONGODB_URI` is missing or malformed. A symbol that fails is reported and the others still run.
+The exit status is `0` when every symbol is up to date, `1` when any symbol failed, and `2` when the command line or configuration is invalid. A symbol that fails during processing is reported and the others still run.
+
+### Optional per-fill costs
+
+Leave `PAPER_LEDGER_COST_CONFIG` unset to keep the existing flat-cost model. To opt in, provide a JSON object with the same cost assumptions as the backtest's `cost_config`: `account_currency`, `instrument_currency` (`USD`), `starting_equity_usd`, `commission_per_order_usd`, `commission_per_share_usd`, `commission_minimum_usd`, optional `commission_maximum_usd`, `half_spread_bps`, `slippage_volatility_multiplier`, `slippage_reference_notional_usd`, and, for a CAD account, `fx_spread_bps`. Supply your own fee assumptions; none are inferred. An empty or invalid configuration fails with exit status 2.
+
+Before processing any ledger, the configured run checks Yahoo Finance's instrument currency for every requested symbol. A non-USD or unverified currency fails the run with status 2. Component costs are reported in USD: a CAD account pays the configured FX conversion fee on each buy and sale, but account values and returns do not include CAD/USD exchange-rate movements. Slippage uses volatility known at the signal day's close; a fill without a valid volatility fails instead of using future data.
+
+The configuration applies to every symbol and every missing day in that invocation. Previously recorded days are never recomputed. A new account starts with `starting_equity_usd`; an existing account continues with its stored equity. When an existing legacy account first enters component mode, its cash and position value at the last close determine starting cash and shares. The first component entry marks that transition. Once a symbol has entered component mode, removing the configuration stops that symbol rather than silently reverting its accounting model.
+
+Each component entry stores its effective assumptions, fill details, commission, bid-ask spread, slippage and FX conversion separately. The old flat cost remains labeled `legacy_flat`, with no invented breakdown for old entries. To enable this later for the Azure job, set `PAPER_LEDGER_COST_CONFIG` on that job; image-only deploy updates retain the job's environment. No configuration is added by deployment.
 
 ### What a run does
 
 A run compares the ledger with the daily prices and records the trading days the ledger does not have. It never consults a market calendar, and it is safe to run at any time and any number of times:
 
-- **First run for a symbol.** The account opens in cash with 10,000 on the latest finished trading day. Earlier days are used only as history for the signal.
+- **First run for a symbol.** The account opens in cash on the latest finished trading day, with 10,000 by default or the configured starting equity in component mode. Earlier days are used only as history for the signal.
 - **Run twice.** The second run finds nothing missing and records nothing.
 - **Weekend or holiday.** There is no new price bar, so there is nothing to record.
-- **Missed days.** The next run records every missing day in order, with the same result as if it had run on each of them.
+- **Missed days.** The next run records every missing day in order, using the current cost configuration for each of them.
 - **A day still trading.** While a market is open Yahoo Finance already returns a bar for the day, with the latest price in place of the close. A day is recorded only once its date is over in the exchange's own timezone, because a recorded day is never recomputed. So a US trading day is recorded by the first run after midnight in New York: run the command once a day after that, for example at 06:00 UTC from Tuesday to Saturday, as the [Azure job](#running-it-on-a-schedule-in-azure) does.
 - **A gap it cannot fill.** Each run fetches two years of daily prices. If the ledger's last day is older than that, the run stops with an error instead of skipping the days in between.
 

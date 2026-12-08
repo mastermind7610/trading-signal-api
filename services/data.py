@@ -27,6 +27,33 @@ class NoPriceDataError(MarketDataError):
     """
 
 
+def get_instrument_currency(symbol: str) -> str:
+    """Read the quote currency from Yahoo's price-history metadata.
+
+    A missing or malformed currency cannot establish that the instrument is
+    USD-priced, so callers must treat it as unavailable.
+    """
+    cleaned_symbol = symbol.strip().upper()
+    if not cleaned_symbol:
+        raise ValueError("Symbol is required.")
+    try:
+        ticker = yf.Ticker(cleaned_symbol)
+        # Intraday history provides the trading-period metadata that yfinance
+        # requires before it returns the quote currency.
+        ticker.history(period="5d", interval="1h", timeout=REQUEST_TIMEOUT_SECONDS)
+        metadata = ticker.get_history_metadata()
+        currency = metadata.get("currency")
+    except Exception as exc:
+        raise MarketDataUnavailableError(
+            f"Instrument currency for {cleaned_symbol} is unavailable."
+        ) from exc
+    if not isinstance(currency, str) or not currency.strip():
+        raise MarketDataUnavailableError(
+            f"Instrument currency for {cleaned_symbol} is unavailable."
+        )
+    return currency.strip().upper()
+
+
 def get_price_data(symbol: str, period: str = "6mo") -> pd.DataFrame:
     cleaned_symbol = symbol.strip().upper()
     if not cleaned_symbol:

@@ -12,11 +12,13 @@ the command line or the configuration is wrong.
 """
 
 import argparse
+import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 import pandas as pd
+from pydantic import ValidationError
 
 from pipeline.daily import run_daily
 from pipeline.mongo_repository import (
@@ -25,11 +27,13 @@ from pipeline.mongo_repository import (
     ledger_repository_from_uri,
 )
 from pipeline.repository import LedgerEntry, LedgerRepository, LedgerStorageError
-from services.data import MarketDataError, get_price_data
+from services.costs import CostConfig
+from services.data import MarketDataError, get_instrument_currency, get_price_data
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
+PAPER_LEDGER_COST_CONFIG = "PAPER_LEDGER_COST_CONFIG"
 
 # How much history each run fetches. The signal needs only 55 bars, but the
 # MACD is an exponential average, which never quite forgets the first bar it
@@ -69,10 +73,11 @@ def update_ledger(
     repository: LedgerRepository,
     fetch_prices: Callable[..., pd.DataFrame],
     now: datetime,
+    cost_config: CostConfig | None = None,
 ) -> list[LedgerEntry]:
     """Fetch one symbol's prices and record the days its ledger is missing."""
     price_data = fetch_prices(symbol, period=HISTORY_PERIOD)
-    return run_daily(symbol, completed_bars(price_data, now), repository)
+    return run_daily(symbol, completed_bars(price_data, now), repository, cost_config=cost_config)
 
 
 def _describe(entry: LedgerEntry) -> str:
@@ -89,6 +94,7 @@ def run(
     repository: LedgerRepository,
     fetch_prices: Callable[..., pd.DataFrame],
     now: datetime,
+    cost_config: CostConfig | None = None,
 ) -> int:
     """Bring each symbol's ledger up to date and return the exit status.
 
@@ -101,7 +107,7 @@ def run(
 
     for symbol in symbols:
         try:
-            recorded = update_ledger(symbol, repository, fetch_prices, now)
+            recorded = update_ledger(symbol, repository, fetch_prices, now, cost_config)
             latest = repository.latest(symbol)
         except (MarketDataError, LedgerStorageError, ValueError) as exc:
             print(f"{symbol}: failed: {exc}", file=sys.stderr)
@@ -147,6 +153,28 @@ def main(argv: Sequence[str] | None = None, *, now: datetime | None = None) -> i
     if "" in symbols:
         parser.error("a symbol cannot be empty")
 
+    config_json = os.environ.get(PAPER_LEDGER_COST_CONFIG)
+    cost_config = None
+    if config_json is not None:
+        try:
+            cost_config = CostConfig.model_validate_json(config_json)
+        except ValidationError:
+            print(f"{PAPER_LEDGER_COST_CONFIG} is invalid.", file=sys.stderr)
+            return EXIT_USAGE
+
+        # Validate the complete symbol set before opening the repository or
+        # recording any days, so one unsupported instrument cannot leave a
+        # partially processed run.
+        for symbol in symbols:
+            try:
+                currency = get_instrument_currency(symbol)
+            except MarketDataError as exc:
+                print(str(exc), file=sys.stderr)
+                return EXIT_USAGE
+            if currency != "USD":
+                print(f"{symbol}: instrument currency {currency} is not USD.", file=sys.stderr)
+                return EXIT_USAGE
+
     uri = configured_mongodb_uri()
     if uri is None:
         print(
@@ -162,4 +190,4 @@ def main(argv: Sequence[str] | None = None, *, now: datetime | None = None) -> i
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE
 
-    return run(symbols, repository, get_price_data, now or datetime.now(UTC))
+    return run(symbols, repository, get_price_data, now or datetime.now(UTC), cost_config)

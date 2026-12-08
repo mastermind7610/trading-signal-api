@@ -7,6 +7,7 @@ from services.data import (
     MarketDataError,
     MarketDataUnavailableError,
     NoPriceDataError,
+    get_instrument_currency,
     get_price_data,
 )
 
@@ -24,6 +25,7 @@ def fake_yfinance(monkeypatch):
         error = None
         symbols = []
         history_kwargs = []
+        metadata = {"currency": "USD"}
 
     class FakeTicker:
         def __init__(self, symbol):
@@ -35,8 +37,33 @@ def fake_yfinance(monkeypatch):
                 raise Recorder.error
             return Recorder.frame
 
+        def get_history_metadata(self):
+            return Recorder.metadata
+
     monkeypatch.setattr(data_service.yf, "Ticker", FakeTicker)
     return Recorder
+
+
+def test_instrument_currency_uses_price_history_metadata(fake_yfinance):
+    fake_yfinance.metadata = {"currency": "CAD"}
+    assert get_instrument_currency(" shop.to ") == "CAD"
+    assert fake_yfinance.symbols == ["SHOP.TO"]
+    assert fake_yfinance.history_kwargs == [
+        {"period": "5d", "interval": "1h", "timeout": REQUEST_TIMEOUT_SECONDS}
+    ]
+
+
+@pytest.mark.parametrize("metadata", [{}, {"currency": None}, {"currency": ""}, None])
+def test_instrument_currency_missing_metadata_fails_closed(fake_yfinance, metadata):
+    fake_yfinance.metadata = metadata
+    with pytest.raises(MarketDataUnavailableError, match="currency for AAPL is unavailable"):
+        get_instrument_currency("AAPL")
+
+
+def test_instrument_currency_network_failure_is_translated(fake_yfinance):
+    fake_yfinance.error = TimeoutError("timed out")
+    with pytest.raises(MarketDataUnavailableError, match="currency for AAPL is unavailable"):
+        get_instrument_currency("AAPL")
 
 
 def test_get_price_data_returns_frame_and_passes_request_options(fake_yfinance):

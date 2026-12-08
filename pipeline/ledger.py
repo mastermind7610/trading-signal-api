@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass
 
 from services.backtest import DEFAULT_TRADING_COST_PCT
+from services.costs import CostConfig, fill_costs
 
 
 @dataclass(frozen=True)
@@ -18,8 +19,11 @@ class AccountState:
     """A paper account at a day's close."""
 
     equity: float
-    # Fraction of the account held in the stock (0.0 = all cash).
+    # The last target fraction (0.0 = all cash).
     position_pct: float = 0.0
+    cash: float | None = None
+    shares: float | None = None
+    cost_model: str = "legacy_flat"
 
 
 @dataclass(frozen=True)
@@ -38,11 +42,29 @@ class DayResult:
     equity: float
     position_value: float
     cash: float
+    cost_model: str = "legacy_flat"
+    return_currency: str | None = None
+    fill_side: str | None = None
+    fill_notional_usd: float | None = None
+    fill_volatility: float | None = None
+    commission_usd: float | None = None
+    bid_ask_spread_usd: float | None = None
+    slippage_usd: float | None = None
+    fx_conversion_usd: float | None = None
+    total_cost_usd: float | None = None
+    shares: float | None = None
+    cost_config: dict | None = None
+    component_mode_started: bool = False
 
     @property
     def state(self) -> AccountState:
         """The account to carry into the next day."""
-        return AccountState(equity=self.equity, position_pct=self.position_after)
+        if self.cost_model == "legacy_flat":
+            return AccountState(equity=self.equity, position_pct=self.position_after)
+        return AccountState(
+            equity=self.equity, position_pct=self.position_after,
+            cash=self.cash, shares=self.shares, cost_model=self.cost_model,
+        )
 
 
 def _require_positive_price(name: str, value: float) -> None:
@@ -58,6 +80,8 @@ def apply_day(
     close_price: float,
     target_pct: float,
     trading_cost_pct: float = DEFAULT_TRADING_COST_PCT,
+    cost_config: CostConfig | None = None,
+    volatility: float | None = None,
 ) -> DayResult:
     """Advance the account by one trading day.
 
@@ -67,9 +91,9 @@ def apply_day(
     to today's close. Changing the position pays `trading_cost_pct` on the
     fraction of the account traded.
 
-    Like the backtest, this treats a position as a fraction of the account
-    rather than a share count, so `position_value` is that fraction of the
-    closing equity.
+    Without a cost config this follows the legacy backtest's target-fraction
+    accounting. With a config, cash and shares are carried between days and
+    actual fills pay the shared per-fill costs.
     """
     _require_positive_price("prev_close", prev_close)
     _require_positive_price("open_price", open_price)
@@ -80,6 +104,15 @@ def apply_day(
 
     if trading_cost_pct < 0:
         raise ValueError("trading_cost_pct cannot be negative.")
+
+    if cost_config is not None:
+        return _apply_component_day(
+            state, prev_close=prev_close, open_price=open_price,
+            close_price=close_price, target_pct=target_pct,
+            config=cost_config, volatility=volatility,
+        )
+    if state.cost_model == "components_v1":
+        raise ValueError("A component-mode ledger requires a cost config.")
 
     held = state.position_pct
 
@@ -102,4 +135,83 @@ def apply_day(
         equity=equity,
         position_value=position_value,
         cash=equity - position_value,
+    )
+
+
+def _apply_component_day(
+    state: AccountState, *, prev_close: float, open_price: float,
+    close_price: float, target_pct: float, config: CostConfig,
+    volatility: float | None,
+) -> DayResult:
+    """Advance USD cash and shares using the same fill rules as the backtest."""
+    if not math.isfinite(state.equity) or state.equity <= 0:
+        raise ValueError("portfolio equity must remain positive and finite")
+    started = state.cost_model != "components_v1"
+    if started:
+        cash = state.cash if state.cash is not None else state.equity * (1 - state.position_pct)
+        shares = (state.equity - cash) / prev_close
+    else:
+        if state.cash is None or state.shares is None:
+            raise ValueError("component-mode ledger requires cash and shares")
+        cash, shares = state.cash, state.shares
+
+    parts = dict.fromkeys(("commission", "bid_ask_spread", "slippage", "fx_conversion"), 0.0)
+    change = 0.0
+    used_volatility = None
+    if target_pct != state.position_pct:
+        open_equity = cash + shares * open_price
+        if not math.isfinite(open_equity) or open_equity <= 0:
+            raise ValueError("portfolio equity must remain positive and finite")
+        change = target_pct * open_equity - shares * open_price
+        if abs(change) < 1e-10:
+            change = 0.0
+        if change:
+            if volatility is None or not math.isfinite(volatility) or volatility < 0:
+                raise ValueError("fill volatility must be non-negative and finite")
+            used_volatility = volatility
+            if change > 0:
+                if cash <= 0:
+                    change = 0.0
+                else:
+                    def costs(notional: float) -> float:
+                        return sum(fill_costs(config, notional_usd=notional,
+                                              price=open_price, volatility=volatility).values())
+
+                    if costs(1e-12) >= cash:
+                        raise ValueError(
+                            "account equity is insufficient to pay the entry commission"
+                        )
+                    low, high = 0.0, cash
+                    for _ in range(64):
+                        mid = (low + high) / 2
+                        if mid + costs(mid) <= cash:
+                            low = mid
+                        else:
+                            high = mid
+                    change = min(change, low)
+            if change:
+                parts = fill_costs(config, notional_usd=abs(change), price=open_price,
+                                   volatility=volatility)
+                cash -= change + sum(parts.values())
+                shares += change / open_price
+            else:
+                used_volatility = None
+
+    position_value = shares * close_price
+    equity = cash + position_value
+    if not math.isfinite(equity) or equity <= 0:
+        raise ValueError("portfolio equity must remain positive and finite")
+    total = sum(parts.values())
+    return DayResult(
+        position_before=state.position_pct, position_after=target_pct,
+        traded_pct=abs(change) / state.equity, traded=bool(change),
+        cost_pct=total / state.equity, daily_return=equity / state.equity - 1,
+        equity=equity, position_value=position_value, cash=cash,
+        cost_model="components_v1", return_currency="USD",
+        fill_side=("buy" if change > 0 else "sell") if change else None,
+        fill_notional_usd=abs(change), fill_volatility=used_volatility,
+        commission_usd=parts["commission"], bid_ask_spread_usd=parts["bid_ask_spread"],
+        slippage_usd=parts["slippage"], fx_conversion_usd=parts["fx_conversion"],
+        total_cost_usd=total, shares=shares, cost_config=config.model_dump(),
+        component_mode_started=started,
     )

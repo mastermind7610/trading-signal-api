@@ -5,6 +5,7 @@ the repository does when the driver raises. Its behaviour against a real
 database is in tests/test_repository_contract.py, which needs MONGODB_URI.
 """
 
+from dataclasses import replace
 from datetime import date
 
 import bson
@@ -131,6 +132,51 @@ def test_iso_date_strings_sort_in_date_order():
 def test_the_id_mongodb_adds_is_ignored_when_reading():
     entry = sample_entry("TEST", date(2026, 11, 3))
     stored = {"_id": bson.ObjectId(), **entry_to_document(entry)}
+
+    assert entry_from_document(stored) == entry
+
+
+def test_old_document_is_read_as_legacy_without_a_fabricated_cost_breakdown():
+    entry = sample_entry("TEST", date(2026, 11, 3))
+    stored = entry_to_document(entry)
+    old_fields = {
+        "position_before", "position_after", "traded_pct", "traded", "cost_pct",
+        "daily_return", "equity", "position_value", "cash",
+    }
+    stored["day"] = {key: value for key, value in stored["day"].items() if key in old_fields}
+
+    decoded = entry_from_document(stored)
+
+    assert decoded.day.cost_model == "legacy_flat"
+    assert decoded.day.cost_pct == entry.day.cost_pct
+    assert decoded.day.commission_usd is None
+    assert decoded.day.bid_ask_spread_usd is None
+    assert decoded.day.slippage_usd is None
+    assert decoded.day.fx_conversion_usd is None
+    assert decoded.day.total_cost_usd is None
+    assert decoded.day.component_mode_started is False
+
+
+def test_component_entry_survives_bson_round_trip():
+    entry = sample_entry("TEST", date(2026, 11, 3))
+    entry = replace(entry, day=replace(
+        entry.day,
+        cost_model="components_v1",
+        return_currency="USD",
+        fill_side="buy",
+        fill_notional_usd=400.0,
+        fill_volatility=0.02,
+        commission_usd=1.0,
+        bid_ask_spread_usd=0.1,
+        slippage_usd=0.2,
+        fx_conversion_usd=0.3,
+        total_cost_usd=1.6,
+        shares=4.0,
+        cost_config={"account_currency": "CAD"},
+        component_mode_started=True,
+    ))
+
+    stored = bson.decode(bson.encode(entry_to_document(entry)))
 
     assert entry_from_document(stored) == entry
 

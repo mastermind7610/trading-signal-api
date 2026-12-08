@@ -22,10 +22,10 @@ class LedgerEntryResponse(BaseModel):
     open_price: float = Field(description="Open on `trade_date`, where the order filled.")
     close_price: float = Field(description="Close on `trade_date`.")
     position_before: float = Field(
-        description="Fraction of the account in the symbol before the fill (held overnight)."
+        description="Previous target fraction, held overnight in the legacy model."
     )
     position_after: float = Field(
-        description="Fraction of the account in the symbol after the fill (0 to 0.10)."
+        description="New target fraction (0 to 0.10); actual exposure can drift."
     )
     traded_pct: float = Field(description="Size of the fill, as a fraction of the account.")
     traded: bool = Field(description="Whether the position changed.")
@@ -36,6 +36,31 @@ class LedgerEntryResponse(BaseModel):
     equity: float = Field(description="Account value at the close.")
     position_value: float = Field(description="Part of `equity` held in the symbol.")
     cash: float = Field(description="Part of `equity` held in cash.")
+    cost_model: str = Field(
+        description="`legacy_flat` for flat costs or `components_v1` for fill costs."
+    )
+    return_currency: str | None = Field(
+        description="USD for component accounting; unavailable for legacy entries."
+    )
+    fill_side: str | None = Field(description="`buy` or `sell`, or null without a fill.")
+    fill_notional_usd: float | None = Field(
+        description="Absolute fill notional in USD; zero without a component fill."
+    )
+    fill_volatility: float | None = Field(
+        description="Signal-day volatility used for the fill, or null without a fill."
+    )
+    commission_usd: float | None = Field(description="Commission charged in USD.")
+    bid_ask_spread_usd: float | None = Field(description="Half-spread cost in USD.")
+    slippage_usd: float | None = Field(description="Slippage cost in USD.")
+    fx_conversion_usd: float | None = Field(description="FX conversion fee in USD.")
+    total_cost_usd: float | None = Field(description="Sum of the fill costs in USD.")
+    shares: float | None = Field(description="Shares held at the close in component mode.")
+    cost_config: dict | None = Field(
+        description="Effective cost assumptions; unavailable for legacy entries."
+    )
+    component_mode_started: bool = Field(
+        description="True on the first component-accounting entry for this symbol."
+    )
 
 
 class LedgerResponse(BaseModel):
@@ -63,6 +88,19 @@ class LedgerResponse(BaseModel):
                             "equity": 9997.71,
                             "position_value": 399.91,
                             "cash": 9597.8,
+                            "cost_model": "legacy_flat",
+                            "return_currency": None,
+                            "fill_side": None,
+                            "fill_notional_usd": None,
+                            "fill_volatility": None,
+                            "commission_usd": None,
+                            "bid_ask_spread_usd": None,
+                            "slippage_usd": None,
+                            "fx_conversion_usd": None,
+                            "total_cost_usd": None,
+                            "shares": None,
+                            "cost_config": None,
+                            "component_mode_started": False,
                         }
                     ],
                 }

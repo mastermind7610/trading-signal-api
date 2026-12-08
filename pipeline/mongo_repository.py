@@ -55,7 +55,11 @@ def entry_to_document(entry: LedgerEntry) -> dict[str, Any]:
 
 
 def entry_from_document(document: Mapping[str, Any]) -> LedgerEntry:
-    """The entry a stored document describes."""
+    """Decode an entry; DayResult defaults label pre-component documents legacy.
+
+    Older documents do not contain fill details. The defaults keep those
+    details unknown instead of inventing a breakdown of the original cost.
+    """
     fields = {key: value for key, value in document.items() if key != "_id"}
     fields["trade_date"] = date.fromisoformat(fields["trade_date"])
     fields["signal_date"] = date.fromisoformat(fields["signal_date"])

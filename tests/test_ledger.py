@@ -6,11 +6,96 @@ import pytest
 from pipeline.ledger import AccountState, apply_day
 from services import backtest as backtest_service
 from services.backtest import run_backtest
+from services.costs import CostConfig
 from services.decisions import make_decision
 from services.features import build_features
 from services.signal import REQUIRED_FEATURE_COLUMNS, generate_signal_from_features
 
 STARTING_EQUITY = 10_000.0
+
+
+def _component_config(**overrides):
+    values = dict(
+        account_currency="CAD", instrument_currency="USD", starting_equity_usd=10_000,
+        commission_per_order_usd=2, commission_per_share_usd=0,
+        commission_minimum_usd=0, half_spread_bps=10,
+        slippage_volatility_multiplier=0.1, slippage_reference_notional_usd=1000,
+        fx_spread_bps=20,
+    )
+    values.update(overrides)
+    return CostConfig(**values)
+
+
+def test_component_fill_costs_cash_and_shares_and_no_fill_day():
+    config = _component_config()
+    buy = apply_day(AccountState(equity=10_000), prev_close=90, open_price=100,
+                    close_price=110, target_pct=0.1, cost_config=config, volatility=0.02)
+    assert buy.fill_side == "buy"
+    assert buy.fill_notional_usd == pytest.approx(1000)
+    assert buy.commission_usd == pytest.approx(2)
+    assert buy.bid_ask_spread_usd == pytest.approx(1)
+    assert buy.slippage_usd == pytest.approx(2)
+    assert buy.fx_conversion_usd == pytest.approx(2)
+    assert buy.total_cost_usd == pytest.approx(7)
+    assert buy.cash == pytest.approx(8993)
+    assert buy.shares == pytest.approx(10)
+    assert buy.equity == pytest.approx(10093)
+    assert buy.component_mode_started
+    held = apply_day(buy.state, prev_close=110, open_price=120, close_price=125,
+                     target_pct=0.1, cost_config=config)
+    assert not held.component_mode_started
+    assert held.fill_side is None
+    assert held.total_cost_usd == 0
+    assert held.shares == pytest.approx(10)
+    sell = apply_day(held.state, prev_close=125, open_price=120, close_price=110,
+                     target_pct=0, cost_config=config, volatility=0.02)
+    assert sell.fill_side == "sell"
+    assert sell.fill_notional_usd == pytest.approx(1200)
+    assert sell.shares == pytest.approx(0)
+    assert sell.equity == pytest.approx(held.cash + 1200 - sell.total_cost_usd)
+
+
+def test_component_transition_affordability_and_missing_volatility():
+    config = _component_config()
+    legacy = AccountState(equity=10_000, position_pct=0.1)
+    day = apply_day(legacy, prev_close=100, open_price=120, close_price=120,
+                    target_pct=0.1, cost_config=config)
+    assert day.shares == pytest.approx(10)
+    assert day.cash == pytest.approx(9000)
+    assert day.component_mode_started
+    with pytest.raises(ValueError, match="volatility"):
+        apply_day(legacy, prev_close=100, open_price=120, close_price=120,
+                  target_pct=0, cost_config=config, volatility=float("nan"))
+    full = apply_day(AccountState(equity=100), prev_close=100, open_price=100,
+                     close_price=100, target_pct=1, cost_config=config, volatility=0.02)
+    assert full.cash == pytest.approx(0, abs=1e-10)
+    assert full.fill_notional_usd + full.total_cost_usd == pytest.approx(100)
+    with pytest.raises(ValueError, match="requires a cost config"):
+        apply_day(full.state, prev_close=100, open_price=100, close_price=100, target_pct=1)
+
+
+def test_component_replay_matches_backtest_mark_to_market():
+    prices = _random_walk(seed=7)
+    features = build_features(prices)
+    ready = features[REQUIRED_FEATURE_COLUMNS].notna().all(axis=1).to_numpy()
+    start = int(ready.argmax())
+    config = _component_config()
+    expected = run_backtest("TEST", prices, cost_config=config)
+    state = AccountState(equity=config.starting_equity_usd)
+    for index in range(start, len(features) - 1):
+        row = features.iloc[index : index + 1]
+        signal = generate_signal_from_features("TEST", row, log_decision=False)
+        target = make_decision(signal["signal"], signal["confidence"], 1.0)["position_pct"]
+        day = apply_day(
+            state, prev_close=float(prices["Close"].iloc[index]),
+            open_price=float(prices["Open"].iloc[index + 1]),
+            close_price=float(prices["Close"].iloc[index + 1]), target_pct=target,
+            cost_config=config, volatility=float(row.iloc[0]["rolling_volatility"]),
+        )
+        state = day.state
+    assert state.equity / config.starting_equity_usd - 1 == pytest.approx(
+        expected["strategy"]["net_mark_to_market_return"]
+    )
 
 
 def _random_walk(length=400, start=100.0, seed=0):

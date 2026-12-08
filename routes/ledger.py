@@ -72,7 +72,8 @@ def read_ledger(
     Each entry gives the signal that set the position, the prices the day
     was accounted with, and the paper account at the close. The rules are
     the backtest's: the signal from one close fills at the next open, and
-    every change in position pays the trading cost.
+    every change in position pays the trading cost. Component-mode entries
+    also report the USD fill costs and flag the first day of that mode.
 
     This endpoint only reads. The ledger is written by the daily run, not
     through the API.

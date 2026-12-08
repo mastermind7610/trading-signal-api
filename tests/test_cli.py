@@ -2,6 +2,7 @@
 its exit status. Prices and the ledger are supplied in memory; nothing here
 reaches Yahoo Finance or MongoDB."""
 
+import json
 import runpy
 import sys
 from datetime import UTC, date, datetime
@@ -275,6 +276,17 @@ def test_prices_that_do_not_reach_back_to_the_ledger_fail_without_recording(caps
 # --- the command line -------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _isolate_currency_lookup(monkeypatch):
+    """Keep ambient configuration and unexpected currency lookups offline."""
+    monkeypatch.delenv(cli.PAPER_LEDGER_COST_CONFIG, raising=False)
+
+    def unexpected_lookup(symbol):
+        pytest.fail(f"Unexpected currency lookup for {symbol}")
+
+    monkeypatch.setattr(cli, "get_instrument_currency", unexpected_lookup)
+
+
 @pytest.fixture
 def wired(monkeypatch):
     """main() with an in-memory ledger and sample prices behind it.
@@ -297,8 +309,86 @@ def wired(monkeypatch):
 
     monkeypatch.setattr(cli, "ledger_repository_from_uri", fake_repository_from_uri)
     monkeypatch.setattr(cli, "get_price_data", fake_get_price_data)
+    monkeypatch.delenv(cli.PAPER_LEDGER_COST_CONFIG, raising=False)
     monkeypatch.setenv(MONGODB_URI_ENV_VAR, "mongodb://ledger.example/paper")
     return repository
+
+
+@pytest.fixture
+def cost_config_json():
+    return json.dumps({
+        "account_currency": "USD",
+        "instrument_currency": "USD",
+        "starting_equity_usd": 10000,
+        "commission_per_order_usd": 1,
+        "commission_per_share_usd": 0,
+        "commission_minimum_usd": 0,
+        "half_spread_bps": 1,
+        "slippage_volatility_multiplier": 0,
+        "slippage_reference_notional_usd": 10000,
+    })
+
+
+def test_component_config_checks_every_currency_before_processing_and_passes_config(
+    wired, monkeypatch, cost_config_json
+):
+    events = []
+    monkeypatch.setenv(cli.PAPER_LEDGER_COST_CONFIG, cost_config_json)
+    monkeypatch.setattr(
+        cli, "get_instrument_currency", lambda symbol: events.append(symbol) or "USD"
+    )
+
+    def fake_daily(symbol, prices, repository, *, cost_config):
+        events.append((symbol, cost_config))
+        return []
+
+    monkeypatch.setattr(cli, "run_daily", fake_daily)
+    assert main(["spy", "aapl"], now=AFTER_MIDNIGHT_NEW_YORK) == EXIT_OK
+    assert events[:2] == ["SPY", "AAPL"]
+    assert [event[0] for event in events[2:]] == ["SPY", "AAPL"]
+    assert all(event[1].starting_equity_usd == 10000 for event in events[2:])
+
+
+@pytest.mark.parametrize("value", ["", " ", "{", "{}", "null"])
+def test_invalid_component_config_exits_before_any_work(wired, monkeypatch, capsys, value):
+    monkeypatch.setenv(cli.PAPER_LEDGER_COST_CONFIG, value)
+    monkeypatch.setattr(
+        cli, "get_instrument_currency", lambda symbol: pytest.fail("currency lookup")
+    )
+    assert main(["SPY"]) == EXIT_USAGE
+    assert cli.PAPER_LEDGER_COST_CONFIG in capsys.readouterr().err
+    assert wired.uris == []
+    assert wired.fetches == []
+
+
+@pytest.mark.parametrize("currency", ["CAD", None])
+def test_bad_currency_fails_entire_run_before_processing(
+    wired, monkeypatch, cost_config_json, capsys, currency
+):
+    monkeypatch.setenv(cli.PAPER_LEDGER_COST_CONFIG, cost_config_json)
+    checked = []
+
+    def lookup(symbol):
+        checked.append(symbol)
+        if symbol == "AAPL":
+            if currency is None:
+                raise MarketDataUnavailableError("Instrument currency for AAPL is unavailable.")
+            return currency
+        return "USD"
+
+    monkeypatch.setattr(cli, "get_instrument_currency", lookup)
+    assert main(["SPY", "AAPL"]) == EXIT_USAGE
+    assert "AAPL" in capsys.readouterr().err
+    assert checked == ["SPY", "AAPL"]
+    assert wired.uris == []
+    assert wired.fetches == []
+
+
+def test_legacy_run_does_not_query_currency(wired, monkeypatch):
+    monkeypatch.setattr(
+        cli, "get_instrument_currency", lambda symbol: pytest.fail("currency lookup")
+    )
+    assert main(["SPY"], now=AFTER_MIDNIGHT_NEW_YORK) == EXIT_OK
 
 
 def test_main_runs_each_symbol_once_upper_cased_against_the_configured_database(wired, capsys):

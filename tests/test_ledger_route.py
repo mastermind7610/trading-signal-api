@@ -1,6 +1,6 @@
 """GET /ledger/{symbol}: reading the paper-trading ledger (no database)."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date
 
 import pytest
@@ -89,6 +89,45 @@ def test_reports_each_entry_exactly(repository):
             **asdict(entry.day),
         }
     ]
+
+
+def test_reports_legacy_label_and_component_fill_details(repository):
+    legacy = sample_entry("AAPL", date(2026, 11, 12))
+    component = sample_entry("AAPL", date(2026, 11, 13))
+    component = replace(component, day=replace(
+        component.day,
+        cost_model="components_v1",
+        return_currency="USD",
+        fill_side="buy",
+        fill_notional_usd=400.0,
+        fill_volatility=0.02,
+        commission_usd=1.0,
+        bid_ask_spread_usd=0.1,
+        slippage_usd=0.2,
+        fx_conversion_usd=0.3,
+        total_cost_usd=1.6,
+        shares=4.0,
+        cost_config={"account_currency": "CAD"},
+        component_mode_started=True,
+    ))
+    repository.append(legacy)
+    repository.append(component)
+
+    response = client.get("/ledger/AAPL")
+
+    assert response.status_code == 200
+    old, new = response.json()["entries"]
+    assert old["cost_model"] == "legacy_flat"
+    assert old["commission_usd"] is None
+    assert old["total_cost_usd"] is None
+    assert old["component_mode_started"] is False
+    for name in (
+        "cost_model", "return_currency", "fill_side", "fill_notional_usd",
+        "fill_volatility", "commission_usd", "bid_ask_spread_usd", "slippage_usd",
+        "fx_conversion_usd", "total_cost_usd", "shares", "cost_config",
+        "component_mode_started",
+    ):
+        assert new[name] == getattr(component.day, name)
 
 
 @pytest.mark.parametrize("path", ["/ledger/aapl", "/ledger/%20aapl%20"])

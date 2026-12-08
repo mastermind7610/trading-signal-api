@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 
+import pipeline.daily as daily_service
 from ledger_samples import (
     DAY_AFTER_HOLIDAY,
     DAY_BEFORE_HOLIDAY,
@@ -13,7 +14,76 @@ from pipeline.daily import DEFAULT_STARTING_EQUITY, LedgerGapError, run_daily
 from pipeline.repository import InMemoryLedgerRepository
 from services import backtest as backtest_service
 from services.backtest import run_backtest
+from services.costs import CostConfig
 from services.signal import REQUIRED_FEATURE_COLUMNS
+
+
+def _cost_config():
+    return CostConfig(
+        account_currency="USD", instrument_currency="USD", starting_equity_usd=5000,
+        commission_per_order_usd=1, commission_per_share_usd=0,
+        commission_minimum_usd=0, half_spread_bps=5,
+        slippage_volatility_multiplier=0.1, slippage_reference_notional_usd=1000,
+    )
+
+
+def test_component_catch_up_and_idempotence():
+    prices = sample_prices(seed=7)
+    dates = bar_dates(prices)[-8:]
+    config = _cost_config()
+    daily = InMemoryLedgerRepository()
+    for day in dates:
+        run_daily("TEST", bars_through(prices, day), daily, cost_config=config)
+    catch_up = InMemoryLedgerRepository()
+    run_daily("TEST", bars_through(prices, dates[0]), catch_up, cost_config=config)
+    run_daily("TEST", prices, catch_up, cost_config=config)
+    assert catch_up.history("TEST") == daily.history("TEST")
+    assert [e.day.component_mode_started for e in daily.history("TEST")] == [True] + [False] * 7
+    assert run_daily("TEST", prices, catch_up, cost_config=config) == []
+    with pytest.raises(ValueError, match="requires a cost config"):
+        run_daily("TEST", prices, catch_up)
+
+
+def test_component_starts_after_legacy_without_rewriting():
+    prices = sample_prices(seed=7)
+    dates = bar_dates(prices)
+    repository = InMemoryLedgerRepository()
+    legacy = run_daily("TEST", bars_through(prices, dates[-2]), repository)[0]
+    component = run_daily("TEST", prices, repository, cost_config=_cost_config())[0]
+    assert repository.history("TEST")[0] == legacy
+    assert legacy.day.cost_model == "legacy_flat"
+    assert component.day.cost_model == "components_v1"
+    assert component.day.component_mode_started
+    assert component.day.position_before == legacy.day.position_after
+
+
+def test_missing_fill_volatility_does_not_partially_write_catch_up(monkeypatch):
+    prices = sample_prices()
+    dates = bar_dates(prices)
+    repository = InMemoryLedgerRepository()
+    config = _cost_config()
+    monkeypatch.setattr(
+        daily_service, "generate_signal_from_features",
+        lambda *_: {"signal": "HOLD", "confidence": 0.0, "reason": "test"},
+    )
+    run_daily("TEST", bars_through(prices, dates[-3]), repository, cost_config=config)
+    before = repository.history("TEST")
+    original_build = daily_service.build_features
+
+    def features_with_missing_volatility(data):
+        features = original_build(data)
+        features.loc[pd.Timestamp(dates[-2]), "rolling_volatility"] = float("nan")
+        return features
+
+    def signal_for_day(_symbol, row):
+        action = "BUY" if row.index[0].date() == dates[-2] else "HOLD"
+        return {"signal": action, "confidence": 1.0, "reason": "test"}
+
+    monkeypatch.setattr(daily_service, "build_features", features_with_missing_volatility)
+    monkeypatch.setattr(daily_service, "generate_signal_from_features", signal_for_day)
+    with pytest.raises(ValueError, match="volatility"):
+        run_daily("TEST", prices, repository, cost_config=config)
+    assert repository.history("TEST") == before
 
 
 def test_first_run_opens_the_account_on_the_latest_bar():

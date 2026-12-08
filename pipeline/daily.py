@@ -23,6 +23,7 @@ import pandas as pd
 from pipeline.ledger import AccountState, apply_day
 from pipeline.repository import LedgerEntry, LedgerRepository
 from services.backtest import DEFAULT_TRADING_COST_PCT
+from services.costs import CostConfig
 from services.decisions import make_decision
 from services.features import build_features
 from services.signal import generate_signal_from_features
@@ -53,6 +54,7 @@ def run_daily(
     *,
     starting_equity: float = DEFAULT_STARTING_EQUITY,
     trading_cost_pct: float = DEFAULT_TRADING_COST_PCT,
+    cost_config: CostConfig | None = None,
 ) -> list[LedgerEntry]:
     """Record every trading day in `price_data` that the ledger does not have.
 
@@ -86,15 +88,20 @@ def run_daily(
     clean_prices = price_data.dropna(subset=["Open", "Close"])
     dates = _bar_dates(clean_prices)
 
+    latest = repository.latest(cleaned_symbol)
+
+    if latest is not None and latest.day.cost_model == "components_v1" and cost_config is None:
+        raise ValueError("A component-mode ledger requires a cost config.")
+
     # A day needs the bar before it for the signal and the overnight move.
     if len(dates) < 2:
         return []
 
-    latest = repository.latest(cleaned_symbol)
-
     if latest is None:
         first = len(dates) - 1
-        state = AccountState(equity=starting_equity)
+        state = AccountState(
+            equity=cost_config.starting_equity_usd if cost_config is not None else starting_equity
+        )
     else:
         if latest.trade_date >= dates[-1]:
             return []
@@ -135,6 +142,11 @@ def run_daily(
             close_price=close_price,
             target_pct=target,
             trading_cost_pct=trading_cost_pct,
+            cost_config=cost_config,
+            volatility=(
+                float(features.iloc[index - 1]["rolling_volatility"])
+                if cost_config is not None else None
+            ),
         )
         new_entries.append(
             LedgerEntry(
