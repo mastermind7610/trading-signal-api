@@ -24,6 +24,8 @@ def backtest_signal(request: BacktestRequest):
     """
     try:
         price_data = get_price_data(request.symbol, period=request.period)
+        if request.cost_config is not None:
+            return run_backtest(request.symbol, price_data, cost_config=request.cost_config)
         return run_backtest(
             request.symbol,
             price_data,

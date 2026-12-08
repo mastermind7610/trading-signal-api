@@ -1,5 +1,6 @@
 import pandas as pd
 
+from services.costs import CostConfig, fill_costs
 from services.decisions import make_decision
 from services.features import build_features
 from services.signal import REQUIRED_FEATURE_COLUMNS, generate_signal_from_features
@@ -51,7 +52,7 @@ def _annualized_sharpe(returns: pd.Series, per_year: int = TRADING_DAYS_PER_YEAR
     if len(excess_returns) < 2 or pd.isna(std) or std == 0:
         return 0.0
 
-    sharpe = (excess_returns.mean() / std) * (per_year ** 0.5)
+    sharpe = (excess_returns.mean() / std) * (per_year**0.5)
     return float(round(sharpe, 4))
 
 
@@ -84,6 +85,8 @@ def run_backtest(
     symbol: str,
     price_data: pd.DataFrame,
     trading_cost_pct: float = DEFAULT_TRADING_COST_PCT,
+    *,
+    cost_config: CostConfig | None = None,
 ) -> dict:
     """Walk-forward, long-only backtest that trades the way /signal advises.
 
@@ -104,7 +107,11 @@ def run_backtest(
     per_year = periods_per_year(clean_prices.index)
 
     if len(clean_prices) < 2:
-        return _empty_result(cleaned_symbol, per_year)
+        return (
+            _empty_component_result(cleaned_symbol, per_year)
+            if cost_config
+            else _empty_result(cleaned_symbol, per_year)
+        )
 
     features = build_features(clean_prices)
 
@@ -115,7 +122,16 @@ def run_backtest(
     start = int(tradeable_rows.argmax()) if tradeable_rows.any() else len(features)
 
     if start >= len(features) - 1:
-        return _empty_result(cleaned_symbol, per_year)
+        return (
+            _empty_component_result(cleaned_symbol, per_year)
+            if cost_config
+            else _empty_result(cleaned_symbol, per_year)
+        )
+
+    if cost_config is not None:
+        return _component_backtest(
+            cleaned_symbol, clean_prices, features, start, per_year, cost_config
+        )
 
     opens = clean_prices["Open"].to_numpy()
     closes = clean_prices["Close"].to_numpy()
@@ -174,4 +190,150 @@ def run_backtest(
         # Costs are tiny at 0-10% position sizes, so keep more decimals.
         "total_trading_costs": float(round(total_trading_costs, 6)),
         "average_exposure": float(round(sum(exposures) / len(exposures), 4)),
+    }
+
+
+def _empty_component_result(symbol, per_year):
+    costs = dict.fromkeys(
+        ("commission", "bid_ask_spread", "slippage", "fx_conversion", "total"), 0.0
+    )
+    portfolio = {
+        "gross_return": 0.0,
+        "net_mark_to_market_return": 0.0,
+        "net_liquidated_return": 0.0,
+        "costs": costs,
+    }
+    return {
+        **_empty_result(symbol, per_year),
+        "cost_model": "components_v1",
+        "return_currency": "USD",
+        "fx_note": "Conversion fees only; no CAD/USD mark-to-market.",
+        "strategy": portfolio,
+        "buy_and_hold": portfolio,
+    }
+
+
+def _component_backtest(symbol, prices, features, start, per_year, config):
+    """Run USD cash/share portfolios; liquidation is hypothetical at the last close."""
+    import math
+
+    initial = config.starting_equity_usd
+    zero = {key: 0.0 for key in ("commission", "bid_ask_spread", "slippage", "fx_conversion")}
+
+    def costs(notional, price, volatility):
+        return fill_costs(config, notional_usd=notional, price=price, volatility=volatility)
+
+    def total(parts):
+        return sum(parts.values())
+
+    def affordable(budget, price, volatility):
+        # Commission minima can make even an infinitesimal order unaffordable.
+        if total(costs(1e-12, price, volatility)) >= budget:
+            raise ValueError("account equity is insufficient to pay the entry commission")
+        low, high = 0.0, budget
+        for _ in range(64):
+            mid = (low + high) / 2
+            if mid + total(costs(mid, price, volatility)) <= budget:
+                low = mid
+            else:
+                high = mid
+        return low
+
+    class Portfolio:
+        def __init__(self, net):
+            self.cash, self.shares, self.net = initial, 0.0, net
+            self.costs = zero.copy()
+
+        def rebalance(self, target, price, volatility):
+            equity = self.cash + self.shares * price
+            if not math.isfinite(equity) or equity <= 0:
+                raise ValueError("portfolio equity must remain positive and finite")
+            current = self.shares * price
+            change = target * equity - current
+            if abs(change) < 1e-10:
+                return
+            if change > 0 and self.net:
+                maximum = affordable(self.cash, price, volatility) if self.cash > 0 else 0
+                change = min(change, maximum)
+            parts = costs(abs(change), price, volatility) if self.net else zero
+            self.cash -= change + total(parts)
+            self.shares += change / price
+            for key in self.costs:
+                self.costs[key] += parts[key]
+
+        def value(self, price):
+            return self.cash + self.shares * price
+
+        def report(self, gross, mark, final_price, volatility):
+            exit_parts = (
+                costs(self.shares * final_price, final_price, volatility) if self.net else zero
+            )
+            final_costs = {key: self.costs[key] + exit_parts[key] for key in zero}
+            return {
+                "gross_return": gross / initial - 1,
+                "net_mark_to_market_return": mark / initial - 1,
+                "net_liquidated_return": (mark - total(exit_parts)) / initial - 1,
+                "costs": {**final_costs, "total": total(final_costs)},
+            }
+
+    strategy, gross_strategy = Portfolio(True), Portfolio(False)
+    benchmark, gross_benchmark = Portfolio(True), Portfolio(False)
+    counts = dict.fromkeys(SIGNALS, 0)
+    returns, exposure = [], []
+    previous_value = initial
+    trades = 0
+    previous_target = 0.0
+    for index in range(start, len(features) - 1):
+        row = features.iloc[index : index + 1]
+        signal = generate_signal_from_features(symbol, row, log_decision=False)
+        counts[signal["signal"]] += 1
+        target = make_decision(signal["signal"], signal["confidence"], 1.0)["position_pct"]
+        volatility = float(row.iloc[0]["rolling_volatility"])
+        open_price = float(prices["Open"].iloc[index + 1])
+        close = float(prices["Close"].iloc[index + 1])
+        if target != previous_target:
+            before = strategy.shares
+            strategy.rebalance(target, open_price, volatility)
+            gross_strategy.rebalance(target, open_price, volatility)
+            if strategy.shares != before:
+                trades += 1
+            previous_target = target
+        if index == start:
+            benchmark.rebalance(1.0, open_price, volatility)
+            gross_benchmark.rebalance(1.0, open_price, volatility)
+        value = strategy.value(close)
+        returns.append(value / previous_value - 1)
+        previous_value = value
+        exposure.append(target)
+
+    final_price = float(prices["Close"].iloc[-1])
+    # The final close is not known when selecting this volatility input.
+    exit_volatility = float(features["rolling_volatility"].iloc[-2])
+    strategy_report = strategy.report(
+        gross_strategy.value(final_price), strategy.value(final_price), final_price, exit_volatility
+    )
+    benchmark_report = benchmark.report(
+        gross_benchmark.value(final_price),
+        benchmark.value(final_price),
+        final_price,
+        exit_volatility,
+    )
+    return {
+        "symbol": symbol,
+        "cost_model": "components_v1",
+        "return_currency": "USD",
+        "fx_note": "Conversion fees only; no CAD/USD mark-to-market.",
+        "strategy": strategy_report,
+        "buy_and_hold": benchmark_report,
+        "buy_signals": counts["BUY"],
+        "sell_signals": counts["SELL"],
+        "hold_signals": counts["HOLD"],
+        "cumulative_strategy_return": strategy_report["net_liquidated_return"],
+        "buy_and_hold_return": benchmark_report["net_liquidated_return"],
+        "sharpe_ratio": _annualized_sharpe(pd.Series(returns), per_year),
+        "periods_per_year": per_year,
+        "max_drawdown": _max_drawdown(pd.Series(returns)),
+        "trades": trades,
+        "total_trading_costs": strategy_report["costs"]["total"] / initial,
+        "average_exposure": sum(exposure) / len(exposure),
     }

@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from schemas.common import SymbolRequest
 from services.backtest import DEFAULT_TRADING_COST_PCT
+from services.costs import CostConfig
 
 
 class BacktestRequest(SymbolRequest):
@@ -26,6 +27,25 @@ class BacktestRequest(SymbolRequest):
         le=0.05,
         description="Commission plus slippage, as a fraction of the amount traded (0.001 = 0.1%).",
     )
+    cost_config: CostConfig | None = Field(
+        default=None,
+        description="Optional USD component cost model; omitted uses legacy flat costs.",
+    )
+
+
+class CostBreakdown(BaseModel):
+    commission: float
+    bid_ask_spread: float
+    slippage: float
+    fx_conversion: float
+    total: float
+
+
+class PortfolioResult(BaseModel):
+    gross_return: float
+    net_mark_to_market_return: float
+    net_liquidated_return: float
+    costs: CostBreakdown
 
 
 class BacktestResponse(BaseModel):
@@ -51,6 +71,11 @@ class BacktestResponse(BaseModel):
     )
 
     symbol: str
+    cost_model: Literal["legacy_flat", "components_v1"] = "legacy_flat"
+    return_currency: Literal["USD"] | None = None
+    fx_note: str | None = None
+    strategy: PortfolioResult | None = None
+    buy_and_hold: PortfolioResult | None = None
     buy_signals: int = Field(description="Days the signal was BUY.")
     sell_signals: int = Field(description="Days the signal was SELL (cash; long-only).")
     hold_signals: int = Field(description="Days the signal was HOLD (cash).")
