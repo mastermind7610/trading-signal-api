@@ -20,6 +20,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # The offline freeze check compares against the registered ancestor.
+          fetch-depth: 0
 
       # Same Python minor version as the Dockerfile's base image (3.13.3)
       - name: Set up Python

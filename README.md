@@ -116,7 +116,7 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-All 312 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
+Use `python -m pytest` so the project root is on the import path. The offline suite uses synthetic DataFrames, in-memory repositories and monkeypatched dependencies. Leave `MONGODB_URI` unset for an offline run.
 
 The 10 skipped tests check the ledger's MongoDB storage against a real database, so they run only when `MONGODB_URI` is set: see [Testing the MongoDB storage](#testing-the-mongodb-storage).
 
@@ -462,6 +462,14 @@ What the backtest does show is that the pipeline behaves as documented: position
 ## Daily Paper-Trading Run
 
 `python -m pipeline` keeps a paper account for each symbol, one trading day at a time: the signal from one day's close sets the position and the order fills at the next day's open. By default, changes in position pay the legacy flat 0.1% trading cost. An optional cost configuration selects separately modeled per-fill costs. The backtest replays history in one pass and keeps nothing. The daily run records each day once it is over and keeps the result, the **ledger**, in MongoDB. It places no orders: the account is a calculation.
+
+For the registered forward test, see the [readiness audit and offline validator](docs/FORWARD_TEST_READINESS.md). The validator does not activate the test or connect to live services.
+
+The [offline performance report](docs/FORWARD_TEST_ANALYTICS.md) compares
+all four paper accounts with cost-inclusive benchmarks from local evidence.
+It keeps drawdown, Sortino, volatility, turnover and actual cost attribution
+separate from the registered Sharpe rule. See the
+[research roadmap](docs/QUANTITATIVE_AUDIT.md#research-roadmap) for subsequent experiments.
 
 ### Running it
 
