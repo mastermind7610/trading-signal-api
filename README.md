@@ -116,7 +116,7 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-All 312 tests should pass, and 10 more are reported as skipped. Use `python -m pytest`, not bare `pytest` — the `-m` form puts the project root on the import path. No internet connection is required — tests use fake DataFrames and monkeypatched dependencies.
+Use `python -m pytest` so the project root is on the import path. The offline suite uses synthetic DataFrames, in-memory repositories and monkeypatched dependencies. Leave `MONGODB_URI` unset for an offline run.
 
 The 10 skipped tests check the ledger's MongoDB storage against a real database, so they run only when `MONGODB_URI` is set: see [Testing the MongoDB storage](#testing-the-mongodb-storage).
 
@@ -180,8 +180,8 @@ Generate a long random value, store it as a Container Apps secret and expose it 
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"
-az containerapp secret set --name trading-simms --resource-group trading-simms-rg --secrets api-key=<value>
-az containerapp update --name trading-simms --resource-group trading-simms-rg --set-env-vars API_KEY=secretref:api-key
+az containerapp secret set --name <app-name> --resource-group <resource-group> --secrets api-key=<value>
+az containerapp update --name <app-name> --resource-group <resource-group> --set-env-vars API_KEY=secretref:api-key
 ```
 
 The secret and the variable persist across revisions, so the deploy workflow needs no change and the key never passes through GitHub. To rotate without downtime, set `API_KEY` to `old,new` (comma-separated values are all accepted), move clients to the new key, then set it to `new` alone.
@@ -228,16 +228,14 @@ The daily run's report, one line per recorded day, still goes to stdout as plain
 On Azure, follow the API's log with:
 
 ```bash
-az containerapp logs show --name trading-simms --resource-group trading-simms-rg --follow
+az containerapp logs show --name <app-name> --resource-group <resource-group> --follow
 ```
 
 ---
 
 ## Deployment
 
-Version 1.3.0 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version. The interactive docs are public:
-
-**https://trading-simms.livelyflower-a997e4bc.canadacentral.azurecontainerapps.io/docs**
+Version 1.3.0 runs on Azure Container Apps (1.0.0 is tagged `v1.0.0`). `/health` reports the deployed version.
 
 `/health`, `/docs` and `/openapi.json` answer without a key. `/signal` and `/backtest` require an API key, which is not provided.
 
@@ -463,6 +461,14 @@ What the backtest does show is that the pipeline behaves as documented: position
 
 `python -m pipeline` keeps a paper account for each symbol, one trading day at a time: the signal from one day's close sets the position and the order fills at the next day's open. By default, changes in position pay the legacy flat 0.1% trading cost. An optional cost configuration selects separately modeled per-fill costs. The backtest replays history in one pass and keeps nothing. The daily run records each day once it is over and keeps the result, the **ledger**, in MongoDB. It places no orders: the account is a calculation.
 
+For the registered forward test, see the [readiness audit and offline validator](docs/FORWARD_TEST_READINESS.md). The validator does not activate the test or connect to live services.
+
+The [offline performance report](docs/FORWARD_TEST_ANALYTICS.md) compares
+all four paper accounts with cost-inclusive benchmarks from local evidence.
+It keeps drawdown, Sortino, volatility, turnover and actual cost attribution
+separate from the registered Sharpe rule. See the
+[research roadmap](docs/QUANTITATIVE_AUDIT.md#research-roadmap) for subsequent experiments.
+
 ### Running it
 
 Set `MONGODB_URI` to the connection string of the database that holds the ledger, then name the symbols to update.
@@ -519,66 +525,26 @@ Two years is far more history than the signal needs. It is fetched because the M
 
 ### Running it on a schedule in Azure
 
-The daily run is an Azure Container Apps job, `trading-simms-daily-run`, in the same environment as the API and on the same image. It runs `paper-ledger SPY AAPL MSFT NVDA` at 06:00 UTC from Tuesday to Saturday. That is 01:00 in New York in winter and 02:00 in summer, so each weekday's session is over and its date has passed there, and the run records it. A run straight after the 16:00 close would not record that day yet, because a day is recorded only once its date is over in New York. A holiday has no bar, so that morning's run records nothing.
+The daily run is an Azure Container Apps job in the same environment as the API and on the same image. It runs `paper-ledger SPY AAPL MSFT NVDA` at 06:00 UTC from Tuesday to Saturday (cron `0 6 * * 2-6`). That is 01:00 in New York in winter and 02:00 in summer, so each weekday's session is over and its date has passed there, and the run records it. A run straight after the 16:00 close would not record that day yet, because a day is recorded only once its date is over in New York. A holiday has no bar, so that morning's run records nothing.
 
-The job reads `MONGODB_URI` from its own secret, `mongodb-uri`: a Container Apps job does not see the API's secrets. It writes the ledger, so it connects as its own database user, `trading-simms-pipeline`, with `readWrite` on `trading_simms`, where the API's user needs only `read`. Each deploy moves the job to the new image along with the API. Until the job exists, the deploy skips that step with a warning.
+Each deploy moves the job to the new image along with the API. The job is created once, by hand, after a deploy has put an image containing `pipeline/` on the container app; until it exists, the deploy skips that step with a warning. The job is configured as follows:
 
-The job is created once, after a deploy has put an image containing `pipeline/` on the container app. No Atlas CLI is needed: the database user and network access are set in the Atlas web UI, and the connection string is written by hand.
+- **Command.** `paper-ledger`, with each symbol as a separate argument. The Azure CLI reads any argument that starts with a dash as one of its own options, so it cannot pass `-m pipeline`; the image provides `paper-ledger` for that reason.
+- **Execution.** One replica with 0.5 vCPU and 1 GiB of memory, parallelism 1, a 600-second replica timeout and one retry.
+- **Database credentials.** `MONGODB_URI` comes from the job's own secret, because a Container Apps job does not see the API's secrets. The job writes the ledger, so it connects as its own database user whose only privilege is `readWrite` on the ledger database. The API's user needs only `read`.
+- **Network access.** The database must accept connections from the Container Apps environment's outbound addresses. Check this first if an execution fails on the database.
 
-**1. The database user.** In Atlas, under Database Access, add a password user `trading-simms-pipeline` whose only privilege is `readWrite` on the `trading_simms` database. Do not give it a project-wide role such as "Read and write to any database".
-
-**2. The connection string.** Build it by hand from that user:
+For a MongoDB Atlas database, the job's connection string has this form:
 
 ```
-mongodb+srv://trading-simms-pipeline:<password>@<cluster-host>/trading_simms?authSource=admin
+mongodb+srv://<user>:<password>@<cluster-host>/<database>?authSource=admin
 ```
 
-- `<cluster-host>` is the cluster's address, the part after `@` in the string Atlas shows under Connect → Drivers, for example `cluster0.abcde.mongodb.net`.
 - In `<password>`, percent-encode any of `: / ? # [ ] @ %`. A password of letters and digits needs no encoding.
-- `/trading_simms` selects the database. `authSource=admin` is there because Atlas keeps its database users in `admin`.
+- `authSource=admin` is there because Atlas keeps its database users in `admin`.
 - Leave off the `retryWrites=true&w=majority&appName=...` options Atlas adds to its own string. The driver already retries writes by default, and with one query option the string has no `&`, which `az.cmd` mangles when PowerShell passes it on.
 
-**3. Network access.** Atlas refuses connections from addresses not on its Network Access list, so the list must allow the Container Apps environment's outbound IPs. On the Consumption plan those addresses are not fixed, so for now the list allows `0.0.0.0/0` (any address). The database users' passwords are then the only thing keeping other clients out. Narrowing the list needs a fixed outbound address, for example a workload-profiles environment behind a NAT gateway; that one IP would then replace `0.0.0.0/0`.
-
-**4. The job.** These PowerShell commands read the environment, image and registry from the container app. The connection string from step 2 is typed at a hidden prompt, so it never appears on screen or in the shell history.
-
-```powershell
-az login
-
-$rg = "trading-simms-rg"
-$job = "trading-simms-daily-run"
-
-# The connection string from step 2
-$secure = Read-Host "MONGODB_URI for trading-simms-pipeline" -AsSecureString
-$uri = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
-
-# The API's environment, image and registry
-$environment = az containerapp show --name trading-simms --resource-group $rg --query properties.environmentId --output tsv
-$image = az containerapp show --name trading-simms --resource-group $rg --query "properties.template.containers[0].image" --output tsv
-$registry = $image.Split('/')[0]
-$acr = $registry.Split('.')[0]
-$acrUser = az acr credential show --name $acr --query username --output tsv
-$acrPassword = az acr credential show --name $acr --query "passwords[0].value" --output tsv
-
-az containerapp job create --name $job --resource-group $rg --environment $environment `
-  --trigger-type Schedule --cron-expression "0 6 * * 2-6" `
-  --replica-timeout 600 --replica-retry-limit 1 --replica-completion-count 1 --parallelism 1 `
-  --image $image --cpu 0.5 --memory 1.0Gi `
-  --registry-server $registry --registry-username $acrUser --registry-password $acrPassword `
-  --secrets "mongodb-uri=$uri" --env-vars "MONGODB_URI=secretref:mongodb-uri" `
-  --command "paper-ledger" --args "SPY" "AAPL" "MSFT" "NVDA"
-
-Remove-Variable secure, uri, acrPassword
-```
-
-Run it once straight away rather than wait for the schedule, then check how it went:
-
-```powershell
-az containerapp job start --name $job --resource-group $rg
-az containerapp job execution list --name $job --resource-group $rg --output table
-```
-
-An execution fails when the command exits non-zero: `1` if any symbol failed, `2` if `MONGODB_URI` is missing or malformed. A failed execution is retried once. That is safe because a run never records a day twice, and a symbol that still fails is caught up by the next morning's run. If an execution fails on the database, check the Network Access list (step 3) first. To change the symbols, run `az containerapp job update --name $job --resource-group $rg --args "SPY" "QQQ"`. The ledger keeps the days already recorded for symbols that are dropped.
+An execution fails when the command exits non-zero: `1` if any symbol failed, `2` if `MONGODB_URI` is missing or malformed. A failed execution is retried once. That is safe because a run never records a day twice, and a symbol that still fails is caught up by the next morning's run. Changing the job's arguments changes the symbols; the ledger keeps the days already recorded for symbols that are dropped.
 
 ### Where the ledger is kept
 
