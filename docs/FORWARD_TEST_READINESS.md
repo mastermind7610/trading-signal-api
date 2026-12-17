@@ -15,11 +15,11 @@ cover the December cutover, July evaluation and separate research work.
   completed successfully on 2026-12-08 at 12:50:59 UTC for commit
   `6b0d85891a441ee2032dd7296a0a33892ef8fe12`. Its test and deploy jobs
   succeeded.
-- **Verified by read-only Azure inspection:** the `trading-simms` Container
-  App was running and provisioned successfully on the image tagged with that
-  commit. The `trading-simms-daily-run` job was provisioned with the same
-  image, the `0 6 * * 2-6` schedule, one retry, and the command for SPY, AAPL,
-  MSFT and NVDA.
+- **Verified by read-only Azure inspection:** the API's Container App was
+  running and provisioned successfully on the image tagged with that commit.
+  The scheduled daily-run job was provisioned with the same image, the
+  `0 6 * * 2-6` schedule, one retry, and the command for SPY, AAPL, MSFT
+  and NVDA.
 - **Verified by read-only Azure inspection:** the job's environment included
   `MONGODB_URI` but not `PAPER_LEDGER_COST_CONFIG`, so the job is configured
   for the legacy flat-cost default. No secret values were recorded here.
